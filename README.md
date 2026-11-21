@@ -33,4 +33,4 @@ The browser tests expect a build and use a separate loopback port. Set `HOMEVIEW
 - `examples/scenes` contains the XML sources. `examples/fixtures` contains mock readings.
 - `deploy` contains the NodeDeck systemd unit and kiosk URL override.
 
-To change a pinned scene, edit an XML file and rebuild. Add an XML file with a unique ID and `mode="pinned"` to add a scene without changing Vue. The first pinned scene is the local clock. Read [the protocol](docs/PROTOCOL.md), [the phase status](docs/ROADMAP.md), or [the deployment guide](deploy/README.md).
+To change a pinned scene, edit an XML file and rebuild. Add an XML file that sorts after `clock.xml`, with a unique ID and `mode="pinned"`, to add a scene without changing Vue. Read [the protocol](docs/PROTOCOL.md), [the phase status](docs/ROADMAP.md), or [the deployment guide](deploy/README.md). See [verification and board screenshots](docs/VALIDATION.md).
