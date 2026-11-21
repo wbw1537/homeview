@@ -1,0 +1,60 @@
+# Local integrations
+
+HomeView runs on its own with the clock and mock air readings. Each integration
+is optional. Set configuration in the process environment. Keep credentials out
+of the repository and browser. Use a trusted network or TLS for providers.
+
+## Read-only data
+
+| Feature | Server environment | Behavior |
+| --- | --- | --- |
+| Navidrome | `HOMEVIEW_NAVIDROME_URL`, `HOMEVIEW_NAVIDROME_USER`, `HOMEVIEW_NAVIDROME_PASSWORD`; optional `HOMEVIEW_NAVIDROME_PLAYER_ID` | Polls the configured account's `getNowPlaying` report. A matching report may select Music after the manual hold. A report older than two minutes is stale. An observed cover receives an opaque, expiring local URL. |
+| Home Assistant | `HOMEVIEW_HA_URL`, `HOMEVIEW_HA_TOKEN`, `HOMEVIEW_HA_SENSORS` | Reads only mapped `sensor.*` state endpoints. The mapping is a JSON object with any of `co2`, `pm25`, `temperature`, and `humidity`. Confirm entity IDs and native units before using the adapter. The fan remains a mock control. |
+
+The CO₂ note uses 1100 ppm to enter and 950 ppm to reset, with a five-minute
+cooldown. It targets the most recent non-absent connected Surface and uses a
+pill during the 60-second manual hold. The media scene reads reported playback
+metadata. It has no media control or extrapolated playhead.
+
+## Separate Agent process
+
+The Agent is a separate Git repository and listens on its own loopback port.
+Start it first with a dedicated shared `HOMEVIEW_AGENT_TOKEN`, then set that
+same value in HomeView together with `HOMEVIEW_AGENT_URL=http://127.0.0.1:4180`.
+The local Agent panel supports text and cancel. The Agent repo documents
+fixture mode and Pi model/MCP configuration. Turning the Agent off leaves
+the Surface Runtime and its data adapters available.
+
+Set `HOMEVIEW_ARTIFACT_DIR` to an absolute directory dedicated to a single
+HomeView process to enable pinned previews. **Preview pinned scene** creates a
+temporary preview. **Save and pin** commits a read-only XML revision and
+selects it on the current Surface. **Roll back current scene** selects the
+previous revision or unpins the first revision. One file keeps up to eight
+scenes and eight revisions each. On restart the catalog restores those saved
+scenes, while a fresh Surface begins at its default scene.
+
+## Browser audio
+
+Set `HOMEVIEW_VOICE_URL` to an OpenAI-compatible API base such as a local
+Speaches service ending in `/v1`. Set `HOMEVIEW_STT_MODEL`, `HOMEVIEW_TTS_MODEL`,
+`HOMEVIEW_TTS_VOICE`, and optionally `HOMEVIEW_STT_LANGUAGE` and
+`HOMEVIEW_VOICE_API_KEY`. The Agent panel records at most 20 seconds in
+Chromium, submits the transcript to the Agent, and offers Play answer and
+Stop playback. Text input stays available if the microphone or voice provider
+fails. The browser only calls the HomeView origin.
+
+The browser fixture sends recorded fake microphone audio through the broker to
+a local test provider. Its text transcription and silent WAV are deterministic
+protocol fixtures. Real recognition quality, TTS latency, microphone access on
+NodeDeck, and echo cancellation require hardware and a real provider.
+
+## Fixture verification
+
+Build both repos first. Export one temporary local token shared by both
+processes. Start the Agent with `HOMEVIEW_AGENT_MODE=fixture` and start the
+voice fixture with `node tests/voice-fixture.mjs` from HomeView. In the shell
+running Playwright, set `HOMEVIEW_AGENT_URL=http://127.0.0.1:4180`,
+`HOMEVIEW_VOICE_URL=http://127.0.0.1:4181/v1`, the three audio model/voice
+variables to fixture values, and `HOMEVIEW_ARTIFACT_DIR` to an empty
+temporary directory. Run `npm run test:browser`. Playwright launches the
+Surface Runtime on 4174 and uses Chromium's fake audio input.

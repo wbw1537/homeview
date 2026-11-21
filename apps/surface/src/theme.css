@@ -1,0 +1,42 @@
+/* Change palette, backgrounds and material here. Layout and input sizing are in surface.css. */
+:root {
+  color-scheme: dark;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  color: #f2f1e9;
+  background: #172321;
+  font-synthesis: none;
+  font-weight: 400;
+}
+.surface { --accent: #d9d1aa; --secondary: #c0c9bc; }
+.surface::before {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  content: "";
+  background-size: cover;
+  background-position: center;
+}
+.lake-backdrop::before {
+  background-color: #292e27;
+  background-image: linear-gradient(90deg, rgba(13,21,19,.49), rgba(13,21,19,.08) 63%),
+    linear-gradient(0deg, rgba(11,21,19,.68), transparent 30%, transparent 74%, rgba(11,21,19,.40)),
+    url('/art/lake.webp');
+}
+.study-backdrop::before {
+  background-color: #182724;
+  background-image: radial-gradient(ellipse at 78% 26%, #304944 0, transparent 60%),
+    radial-gradient(ellipse at 15% 93%, #263a34, transparent 58%), linear-gradient(152deg,#172321,#192b27);
+}
+.tone-cyan { --accent: #acd6c6; }
+.tone-amber { --accent: #efd39c; }
+.tone-rose { --accent: #eab2bf; }
+.presence-absent::after {
+  position: absolute; inset: 0; z-index: 5; content: ""; background: rgba(12,20,18,.42); pointer-events: none;
+}
+.presence-near { --secondary: #e1e8db; }
+.glass {
+  background: linear-gradient(150deg, rgba(91,123,112,.23), rgba(41,64,56,.77)), #263b35;
+  border: 1px solid rgba(218,237,222,.16);
+  border-radius: 28px; padding: clamp(22px, 2.7vw, 52px);
+  box-shadow: 0 14px 45px rgba(12,22,20,.17);
+}

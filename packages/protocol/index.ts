@@ -4,6 +4,7 @@ export const surfaceId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/);
 const sceneId = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
 const signal = z.string().regex(/^\$[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}$/).max(80);
 export const artwork = z.literal('/art/lake.webp');
+export const artworkUrl = z.union([artwork, z.string().regex(/^\/api\/artwork\/[a-f0-9]{32}$/)]);
 export const commands = z.enum(['cmd:air.set_fan_speed', 'cmd:air.reset_fan']);
 const tone = z.enum(['neutral', 'cyan', 'amber', 'rose']);
 const backdrop = z.enum(['ambient:lake', 'ambient:study']);
@@ -20,7 +21,7 @@ const sliderHandle = z.literal('cmd:air.set_fan_speed');
 const buttonHandle = z.literal('cmd:air.reset_fan');
 
 const leaf = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('Artwork'), src: artwork, alt: label }),
+  z.strictObject({ kind: z.literal('Artwork'), src: artwork.optional(), bind: signal.optional(), alt: label }),
   z.strictObject({ kind: z.literal('Text'), role: z.enum(['clock', 'eyebrow', 'title', 'body', 'caption']),
     maxLines: z.number().int().min(1).max(4).default(2), text: z.string().min(1).max(400).optional(), bind: signal.optional() }),
   z.strictObject({ kind: z.literal('Metric'), value, unit: z.enum(['ppm', 'µg/m³', '°C', '%']), label }),
@@ -30,6 +31,9 @@ const leaf = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('Scrubber'), value, label, ...range }),
   z.strictObject({ kind: z.literal('Button'), label, onPress: buttonHandle }),
 ]).superRefine((node, ctx) => {
+  if (node.kind === 'Artwork' && (node.src === undefined) === (node.bind === undefined)) {
+    ctx.addIssue({ code: 'custom', message: 'Artwork requires exactly one of src or bind' });
+  }
   if (node.kind === 'Text' && (node.text === undefined) === (node.bind === undefined)) {
     ctx.addIssue({ code: 'custom', message: 'Text requires exactly one of literal content or bind' });
   }
@@ -69,7 +73,7 @@ const lifecycle = z.discriminatedUnion('mode', [
 export const sceneRecord = z.strictObject({
   ast: sceneAst,
   revision: z.number().int().positive(),
-  source: z.literal('fixture'),
+  source: z.enum(['fixture', 'agent']),
   bindings: z.array(signal).max(64),
   targets: z.array(surfaceId).max(1),
   lifecycle,
@@ -79,12 +83,12 @@ export type SceneRecord = z.infer<typeof sceneRecord>;
 
 const reading = z.strictObject({
   value: z.union([z.number().finite(), z.string().max(400), z.array(z.number().finite()).min(2).max(120)]),
-  source: z.literal('mock'),
+  source: z.enum(['mock', 'navidrome', 'homeassistant']),
   observedAt: z.number().int().nonnegative(),
   expiresAt: z.number().int().nonnegative().optional(),
 });
 export type Reading = z.infer<typeof reading>;
-const readings = z.record(z.string().regex(/^air\.[a-z_][a-z0-9_]*$/).max(60), reading);
+const readings = z.record(z.string().regex(/^(?:air|media)\.[a-z_][a-z0-9_]*$/).max(60), reading);
 const seq = z.number().int().nonnegative();
 export const fixture = z.enum(['clear', 'window_closed', 'stale', 'unknown']);
 export type Fixture = z.infer<typeof fixture>;
@@ -99,18 +103,29 @@ export const clientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('debug.fixture'), fixture }),
   z.strictObject({ type: z.literal('debug.event') }),
   z.strictObject({ type: z.literal('debug.gap') }),
+  z.strictObject({ type: z.literal('agent.input'), requestId: z.uuid(),
+    text: z.string().trim().min(1).max(2000), request: z.enum(['temporary', 'preview']) }),
+  z.strictObject({ type: z.literal('agent.cancel'), requestId: z.uuid() }),
+  z.strictObject({ type: z.literal('artifact.save'), requestId: z.uuid() }),
+  z.strictObject({ type: z.literal('artifact.rollback'), sceneId, requestId: z.uuid() }),
   z.strictObject({ type: z.literal('command.invoke'), requestId: z.uuid(), command: commands, payload: z.unknown().optional() }),
 ]);
 export type ClientMessage = z.infer<typeof clientMessage>;
 
 export const serverMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('surface.welcome'), surfaceId, stateSeq: seq, activeSceneId: sceneId,
-    presence, scenes: z.array(sceneRecord).max(16), temporary: sceneRecord.nullable() }),
+    presence, airSource: z.enum(['mock', 'homeassistant']), agent: z.boolean(), artifacts: z.boolean(), voice: z.boolean(), scenes: z.array(sceneRecord).max(24), temporary: sceneRecord.nullable() }),
   z.strictObject({ type: z.literal('state.snapshot'), seq, values: readings, fixture }),
   z.strictObject({ type: z.literal('state.patch'), seq, values: readings }),
+  z.strictObject({ type: z.literal('scene.catalog'), scenes: z.array(sceneRecord).max(24), activeSceneId: sceneId }),
+  z.strictObject({ type: z.literal('agent.result'), requestId: z.uuid(),
+    status: z.enum(['thinking', 'succeeded', 'failed', 'cancelled']),
+    text: z.string().max(3000).optional(), speech: z.string().max(500).optional(), preview: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('artifact.result'), requestId: z.uuid(), ok: z.boolean(), text: z.string().max(130) }),
   z.strictObject({ type: z.literal('scene.activate'), sceneId }),
   z.strictObject({ type: z.literal('scene.upsert'), scene: sceneRecord }),
   z.strictObject({ type: z.literal('scene.dismiss'), sceneId }),
+  z.strictObject({ type: z.literal('attention.pill'), label, expiresAt: z.number().int().positive() }),
   z.strictObject({ type: z.literal('surface.presence'), state: presence }),
   z.strictObject({ type: z.literal('command.result'), requestId: z.uuid(),
     status: z.enum(['accepted', 'succeeded', 'failed']), error: z.string().max(120).optional() }),

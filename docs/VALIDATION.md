@@ -28,3 +28,21 @@ The board enumerated HDMI audio and a USB mouse/keyboard receiver.
 tool and converted to a bundled 1600-pixel-wide WebP. Generation prompt:
 
 > Create a wide 16:9 photographic wallpaper for a 7-inch personalized ambient clock. No typography, interface, graphics, people or buildings. A remote Japanese or Pacific Northwest mountain lake in the last light of a muted amber dusk, dense fir trees at the banks, layers of deep smoky spruce and slate ridges, mist above still water, soft subdued highlights, subtle fine analog grain. A large darker uncluttered area at left and center-left for a cream-colored clock to be overlaid; framing and rich detail at the right, with the warm horizon and reflections around the right third, natural landscape photography, refined editorial color grade. Asset will be compressed to WebP and bundled offline.
+
+## P2–P5 local verification
+
+Both repositories passed type checking and build on Fedora. HomeView passed
+9 unit and integration tests and 5 Chromium end-to-end tests. The browser
+suite verified the Music scene and scoped artwork against a local Navidrome
+fixture, HA sensor rendering against a local API fixture, and the separate
+Agent's text, recording, playback stop, scene preview, pin and rollback.
+Persistence and reopening the scene registry were also exercised.
+
+The independent Agent repo passed 2 tests. One test runs the installed Pi SDK
+against a local OpenAI-compatible model fixture and a local MCP server, then
+checks the exact offered tool list, approved Windmill read, and tool-generated
+scene response.
+
+These fixtures did not carry production data or call actual providers.
+NodeDeck remains on the separately verified P1 release. Real credentials and
+provider latency are still required for live acceptance.

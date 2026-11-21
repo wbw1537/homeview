@@ -1,7 +1,7 @@
 <Scene id="study" label="Study air" mode="pinned" tone="cyan" backdrop="ambient:study">
   <Split ratio="50:50">
     <Stack gap="md">
-      <Text role="eyebrow">Microclimate · Mock data</Text>
+      <Text role="eyebrow">Microclimate</Text>
       <Text role="title">Study air</Text>
       <Text role="body" bind="$air.summary" />
       <Metric value="$air.co2" unit="ppm" label="Carbon dioxide" />

@@ -1,0 +1,14 @@
+<Scene id="music" label="Music" mode="pinned" tone="neutral" backdrop="ambient:study">
+  <Split ratio="60:40">
+    <Stack gap="md">
+      <Text role="eyebrow">Music</Text>
+      <Text role="title" bind="$media.title" maxLines="2" />
+      <Text role="body" bind="$media.artist" />
+      <Text role="caption" bind="$media.status" />
+      <Text role="caption" bind="$media.reported_label" />
+    </Stack>
+    <Stack align="center">
+      <Artwork bind="$media.cover" alt="Album cover" />
+    </Stack>
+  </Split>
+</Scene>

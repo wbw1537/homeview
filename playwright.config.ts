@@ -6,7 +6,10 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL, viewport: { width: 1920, height: 1080 }, hasTouch: true,
-    launchOptions: process.env.HOMEVIEW_CHROMIUM ? { executablePath: process.env.HOMEVIEW_CHROMIUM } : {},
+    launchOptions: {
+      executablePath: process.env.HOMEVIEW_CHROMIUM,
+      args: process.env.HOMEVIEW_VOICE_URL ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] : [],
+    },
   },
   webServer: {
     command: 'npm run start', url: baseURL + '/healthz',

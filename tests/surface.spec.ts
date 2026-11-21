@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
 
 test('renders XML, changes fixtures, acknowledges mock input, and recovers from gaps and disconnect', async ({ page }, info) => {
@@ -72,4 +75,88 @@ test('expires a targeted temporary scene while keeping the pinned selection', as
   await expect(other.getByText('Open the window?')).toBeHidden();
   await expect(page.getByText('Open the window?')).toBeHidden({ timeout: 15_000 });
   await expect(page.locator('.text-clock')).toBeVisible();
+});
+
+test('uses a separate Agent process for voice, temporary scenes, saving and rollback', async ({ page }) => {
+  test.skip(!process.env.HOMEVIEW_AGENT_URL, 'Requires the separate fixture Agent and voice provider');
+  await page.goto('/?surface=agent-browser');
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.getByLabel('Ask Agent').fill('Show me the study air');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByText('Fixture answer. The card uses live Surface bindings.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Air overview' })).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss event' }).click();
+  if (process.env.HOMEVIEW_VOICE_URL) {
+    await page.getByRole('button', { name: 'Record', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Stop and send' })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => navigator.mediaDevices !== undefined)).toBe(true);
+    await page.waitForTimeout(300);
+    await page.getByRole('button', { name: 'Stop and send' }).click();
+    await expect(page.getByRole('heading', { name: 'Air overview' })).toBeVisible();
+    await page.getByRole('button', { name: 'Play answer' }).click();
+    await expect(page.getByRole('button', { name: 'Stop playback' })).toBeVisible();
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await page.getByRole('button', { name: 'Dismiss event' }).click();
+  }
+  await page.getByLabel('Ask Agent').fill('Help me make a permanent study air scene');
+  await page.getByRole('button', { name: 'Preview pinned scene' }).click();
+  await expect(page.getByRole('button', { name: 'Save and pin' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Scenes' }).getByRole('button', { name: 'Air overview' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save and pin' }).click();
+  await expect(page.getByText('Scene saved and pinned.')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Scenes' }).getByRole('button', { name: 'Air overview' })).toHaveAttribute('aria-current', 'page');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Air overview' })).toBeVisible();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.getByRole('button', { name: 'Roll back current scene' }).click();
+  await expect(page.getByText('Scene rolled back.')).toBeVisible();
+  await expect(page.locator('.text-clock')).toBeVisible();
+});
+
+test('renders read-only provider data and a proxied cover through the production entry point', async ({ page }) => {
+  const provider = createServer((req, res) => {
+    const path = new URL(req.url!, 'http://127.0.0.1').pathname;
+    if (path === '/rest/getNowPlaying.view') {
+      return res.end(JSON.stringify({ 'subsonic-response': { status: 'ok', nowPlaying: { entry: [
+        { username: 'fixture', minutesAgo: 0, title: 'Night train', artist: 'Example artist', coverArt: 'example-cover' },
+      ] } } }));
+    }
+    if (path === '/rest/getCoverArt.view') {
+      const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+      return res.writeHead(200, { 'Content-Type': 'image/png' }).end(pixel);
+    }
+    if (path === '/api/states/sensor.fixture_co2') {
+      return res.end(JSON.stringify({ entity_id: 'sensor.fixture_co2', state: '778', last_updated: new Date().toISOString() }));
+    }
+    res.writeHead(404).end();
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  const address = provider.address() as { port: number };
+  const source = 'http://127.0.0.1:' + address.port;
+  const origin = 'http://127.0.0.1:4175';
+  const runtime = spawn(process.execPath, ['dist/runtime.cjs'], { env: {
+    ...process.env, HOMEVIEW_PORT: '4175',
+    HOMEVIEW_NAVIDROME_URL: source, HOMEVIEW_NAVIDROME_USER: 'fixture', HOMEVIEW_NAVIDROME_PASSWORD: 'fixture',
+    HOMEVIEW_HA_URL: source, HOMEVIEW_HA_TOKEN: 'fixture', HOMEVIEW_HA_SENSORS: '{"co2":"sensor.fixture_co2"}',
+  } });
+  try {
+    await expect.poll(async () => (await fetch(origin + '/healthz').catch(() => undefined))?.status).toBe(200);
+    await page.goto(origin + '/?surface=provider-browser');
+    await expect(page.getByRole('heading', { name: 'Night train' })).toBeVisible();
+    await expect(page.getByText('Reported by Navidrome')).toBeVisible();
+    const image = page.getByRole('img', { name: 'Album cover' });
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(1);
+    await page.getByRole('button', { name: 'Study air' }).click();
+    await expect(page.getByText('778')).toBeVisible();
+    await expect(page.getByText('Mock purifier fan')).toBeVisible();
+  } finally {
+    if (runtime.exitCode === null) {
+      const exited = once(runtime, 'exit');
+      runtime.kill('SIGTERM');
+      await exited;
+    }
+    provider.close();
+  }
 });

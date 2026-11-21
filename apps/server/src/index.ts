@@ -3,6 +3,28 @@ import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { createRuntime } from './runtime';
 import { loadScenes } from './scene-registry';
+import { homeAssistantFromEnv } from './adapters/homeassistant';
+import { navidromeFromEnv } from './adapters/navidrome';
+import { agentFromEnv } from './agent';
+import { loadArtifacts } from './artifacts';
+import { voiceFromEnv, allowedAudio } from './voice';
+import { z } from 'zod';
+import type { IncomingMessage } from 'node:http';
+
+async function readBody(req: IncomingMessage, max: number) {
+  const length = Number(req.headers['content-length']);
+  if (!Number.isSafeInteger(length) || length <= 0 || length > max) throw new Error('Bad length');
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > max) throw new Error('Bad length');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+const speechInput = z.strictObject({ text: z.string().trim().min(1).max(500) });
 
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -14,27 +36,74 @@ async function main() {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid HOMEVIEW_PORT');
   const host = '127.0.0.1:' + port;
   const origin = 'http://' + host;
-  const runtime = createRuntime(await loadScenes(join(__dirname, 'scenes')));
-  const server = createServer(async (req, res) => {
+  const music = navidromeFromEnv(process.env);
+  const home = homeAssistantFromEnv(process.env);
+  const agent = agentFromEnv(process.env);
+  const voice = agent && voiceFromEnv(process.env);
+  const scenes = await loadScenes(join(__dirname, 'scenes'));
+  const artifacts = await loadArtifacts(process.env.HOMEVIEW_ARTIFACT_DIR,
+    new Set([...scenes.pinned.map(scene => scene.ast.id), scenes.windowScene.ast.id]));
+  const runtime = createRuntime(scenes, { music, home, agent, artifacts, voice: Boolean(voice) });
+  let voiceInFlight = 0;
+  const server = createServer({ requestTimeout: 12000, headersTimeout: 5000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self'; connect-src 'self' ws://" + host
-      + "; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+      + "; style-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
     if (req.headers.host !== host) {
       res.writeHead(421).end();
+      return;
+    }
+    const path = (req.url ?? '').split('?')[0];
+    if (req.method === 'POST' && (path === '/api/voice/transcribe' || path === '/api/voice/speech')) {
+      if (!voice || !runtime.authorize(req, origin)) { res.writeHead(403).end(); return; }
+      if (voiceInFlight >= 2) { res.writeHead(429).end(); return; }
+      voiceInFlight++;
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]);
+      res.once('close', () => controller.abort());
+      try {
+        const type = req.headers['content-type']?.split(';')[0] ?? '';
+        if (path === '/api/voice/transcribe' && allowedAudio.has(type)) {
+          const audio = await readBody(req, 4_194_304);
+          const result = await voice.transcribe(audio, type, signal);
+          if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
+        } else if (path === '/api/voice/speech' && type === 'application/json') {
+          const input = speechInput.parse(JSON.parse((await readBody(req, 4096)).toString('utf8')));
+          const audio = await voice.speak(input.text, signal);
+          if (!res.destroyed) res.writeHead(200, { 'Content-Type': audio.type }).end(audio.bytes);
+        } else res.writeHead(415).end();
+      } catch {
+        if (!res.destroyed) res.writeHead(502).end();
+      } finally {
+        voiceInFlight--;
+      }
       return;
     }
     if (req.method !== 'GET') {
       res.writeHead(405, { Allow: 'GET' }).end();
       return;
     }
-    const path = (req.url ?? '').split('?')[0];
     if (path === '/healthz') {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"status":"ready","source":"mock"}');
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        status: 'ready', source: music || home ? 'configured' : 'mock',
+      }));
       return;
     }
     if (path === '/api/session') {
       res.writeHead(204, { 'Set-Cookie': runtime.sessionCookie + '; HttpOnly; SameSite=Strict; Path=/' }).end();
+      return;
+    }
+    const cover = path?.match(/^\/api\/artwork\/([a-f0-9]{32})$/)?.[1];
+    if (cover) {
+      try {
+        const art = await music?.artwork(cover, AbortSignal.timeout(4000));
+        if (art) {
+          res.writeHead(200, { 'Content-Type': art.type }).end(art.bytes);
+          return;
+        }
+      } catch {}
+      res.writeHead(404).end();
       return;
     }
     const staticFile = path === '/' ? '/index.html' : path;
@@ -51,7 +120,7 @@ async function main() {
     }
   });
   server.on('upgrade', (request, socket, head) => {
-    if (request.headers.host !== host || !runtime.authorize(request, origin)) {
+    if (request.url !== '/ws/surface' || request.headers.host !== host || !runtime.authorize(request, origin)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }

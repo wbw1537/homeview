@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { Reading, SceneNode } from '@homeview/protocol';
+import { artworkUrl, type Reading, type SceneNode } from '@homeview/protocol';
 
 const props = defineProps<{
   node: SceneNode;
@@ -30,8 +30,20 @@ const text = computed(() => {
   if (props.node.kind !== 'Text') return '';
   if (props.node.bind === '$clock.time') return props.clock.time;
   if (props.node.bind === '$clock.date') return props.clock.date;
-  const value = props.node.bind ? read(props.node.bind)?.value : props.node.text;
+  const reading = props.node.bind ? read(props.node.bind) : undefined;
+  const value = reading?.value ?? props.node.text;
   return typeof value === 'string' ? value : '—';
+});
+const imageUrl = computed(() => {
+  if (props.node.kind !== 'Artwork') return;
+  const reading = props.node.bind ? read(props.node.bind) : undefined;
+  if (reading?.expiresAt !== undefined && reading.expiresAt <= props.now) return;
+  return artworkUrl.safeParse(reading?.value ?? props.node.src).data;
+});
+const textStale = computed(() => {
+  if (props.node.kind !== 'Text' || !props.node.bind) return false;
+  const expiry = read(props.node.bind)?.expiresAt;
+  return expiry !== undefined && expiry <= props.now;
 });
 const spark = computed(() => {
   if (props.node.kind !== 'Sparkline') return;
@@ -65,9 +77,11 @@ function commit(event: Event) {
     <Primitive v-for="(child, index) in node.children" :key="index" v-bind="{ node: child, readings, now, clock, busy }"
       @command="(handle, value) => emit('command', handle, value)" />
   </div>
-  <img v-else-if="node.kind === 'Artwork'" class="artwork" :src="node.src" :alt="node.alt" />
+  <template v-else-if="node.kind === 'Artwork'">
+    <img v-if="imageUrl" class="artwork" :src="imageUrl" :alt="node.alt" />
+  </template>
   <component v-else-if="node.kind === 'Text'" :is="node.role === 'title' ? 'h1' : 'p'"
-    :class="['text', 'text-' + node.role, 'lines-' + node.maxLines]">{{ text }}</component>
+    :class="['text', 'text-' + node.role, 'lines-' + node.maxLines]">{{ text }}<small v-if="textStale" class="freshness"> · Stale</small></component>
   <div v-else-if="node.kind === 'Metric'" class="metric" :class="{ stale }">
     <div class="metric-label">{{ node.label }}</div>
     <div class="metric-reading">{{ numeric ?? '—' }} <span>{{ node.unit }}</span></div>

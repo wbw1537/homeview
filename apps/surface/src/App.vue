@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { fixture as fixtureSchema, type Presence } from '@homeview/protocol';
+import AgentPanel from './AgentPanel.vue';
 import Primitive from './Primitive.vue';
 import { useSurface } from './connection';
 
-const { id, connected, presence, active, scenes, temporary, readings, fixture, command, recovered,
-  send, setOffline, setLatency, invoke } = useSurface();
+const { id, connected, airSource, pill, presence, active, scenes, temporary, readings, fixture, command, recovered,
+  send, setOffline, setLatency, invoke, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent } = useSurface();
 const debug = ref(false);
+const agentPanel = ref(false);
 const forcedOffline = ref(false);
 const slow = ref(false);
 const now = ref(Date.now());
@@ -75,9 +77,11 @@ function toggleDelay() {
       <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>HomeView</span></div>
       <div class="header-right">
         <div class="status" role="status"><i :class="{ online: connected }"></i>
-          {{ connected ? 'Mock runtime' : 'Offline · local clock' }}</div>
+          {{ connected ? (airSource === 'mock' ? 'Mock runtime' : 'Home Assistant readings') : 'Offline · local clock' }}</div>
+        <button v-if="features.agent" type="button" class="scene-button" :aria-expanded="agentPanel"
+          @click="agentPanel = !agentPanel; debug = false">Agent</button>
         <button class="icon-button debug-toggle" type="button" aria-label="Debug controls" :aria-expanded="debug"
-          @click="debug = !debug">
+          @click="debug = !debug; agentPanel = false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.8"/><circle cx="15" cy="17" r="2.8"/></svg>
         </button>
       </div>
@@ -100,7 +104,8 @@ function toggleDelay() {
           <span class="nav-dot" aria-hidden="true"></span>{{ item.label }}
         </button>
       </nav>
-      <p v-if="commandLabel" class="receipt" role="status">{{ commandLabel }}</p>
+      <p v-if="pill && pill.expiresAt > now" class="status" role="status">{{ pill.label }}</p>
+      <p v-else-if="commandLabel" class="receipt" role="status">{{ commandLabel }}</p>
       <div v-else class="surface-label">{{ id }}</div>
     </footer>
     <Transition>
@@ -111,10 +116,15 @@ function toggleDelay() {
           v-bind="{ node, readings, now, clock, busy }" @command="invoke" />
       </aside>
     </Transition>
+    <AgentPanel v-if="agentPanel" :enabled="connected" :allow-preview="features.artifacts" :voice="features.voice"
+      :busy="agent?.status === 'thinking'" :answer="agent?.text" :speech="agent?.speech"
+      :preview="Boolean(agent?.preview && overlay)" :artifact-message="artifactMessage"
+      :rollback="features.artifacts && scenes.some(record => record.ast.id === active && record.source === 'agent')"
+      @send="ask" @cancel="cancelAgent" @save="savePreview" @rollback="rollback" />
     <aside v-if="debug" class="debug glass" aria-label="Debug controls">
       <h2>Surface debug</h2>
       <label>Fixture
-        <select :value="fixture" :disabled="!connected" @change="loadFixture">
+        <select :value="fixture" :disabled="!connected || airSource !== 'mock'" @change="loadFixture">
           <option value="clear">Fresh air</option><option value="window_closed">Window closed</option>
           <option value="stale">Stale readings</option><option value="unknown">Missing readings</option>
         </select>

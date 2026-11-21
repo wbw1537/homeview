@@ -34,3 +34,13 @@ The browser tests expect a build and use a separate loopback port. Set `HOMEVIEW
 - `deploy` contains the NodeDeck systemd unit and kiosk URL override.
 
 To change a pinned scene, edit an XML file and rebuild. Add an XML file that sorts after `clock.xml`, with a unique ID and `mode="pinned"`, to add a scene without changing Vue. Read [the protocol](docs/PROTOCOL.md), [the phase status](docs/ROADMAP.md), or [the deployment guide](deploy/README.md). See [verification and board screenshots](docs/VALIDATION.md).
+
+## Change the UI
+
+- Edit `examples/scenes/*.xml` for scene content, labels, bindings and primitive layout.
+- Edit `apps/surface/src/theme.css` for typography defaults, palette, backgrounds and materials.
+- Edit `apps/surface/src/surface.css` for spacing, sizing and shell layout. `App.vue` owns the shell and `Primitive.vue` owns rendering behavior.
+
+The Agent lives in the neighboring `homeview-agent` repository. Optional
+Navidrome, HA, Agent and voice setup is documented in
+[Local integrations](docs/INTEGRATIONS.md).

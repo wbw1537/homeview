@@ -9,6 +9,11 @@ const numeric = new Set(['maxLines', 'min', 'max', 'step', 'value']);
 const decimal = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 
 export const signalTypes = {
+  '$media.status': 'string',
+  '$media.title': 'string',
+  '$media.artist': 'string',
+  '$media.reported_label': 'string',
+  '$media.cover': 'artwork',
   '$clock.time': 'string',
   '$clock.date': 'string',
   '$air.co2': 'number',
@@ -72,7 +77,7 @@ export function parseScene(xml: string): { ast: SceneAST; bindings: string[] } {
   const result = sceneAst.safeParse(root);
   if (!result.success) throw new Error('Scene violates the Live XML schema');
   const bindings = new Set<string>();
-  function requireSignal(path: string | number, kind: 'string' | 'number' | 'series') {
+  function requireSignal(path: string | number, kind: 'string' | 'number' | 'series' | 'artwork') {
     if (typeof path === 'number') return;
     if (signalTypes[path as keyof typeof signalTypes] !== kind) throw new Error('Unknown or incompatible binding');
     bindings.add(path);
@@ -80,10 +85,23 @@ export function parseScene(xml: string): { ast: SceneAST; bindings: string[] } {
   function visit(node: SceneNode) {
     if ('children' in node) node.children.forEach(visit);
     if (node.kind === 'Text' && node.bind) requireSignal(node.bind, 'string');
+    if (node.kind === 'Artwork' && node.bind) requireSignal(node.bind, 'artwork');
     if (node.kind === 'Sparkline') requireSignal(node.data, 'series');
     if ('value' in node) requireSignal(node.value, 'number');
     if (node.kind === 'Slider' && node.value !== '$air.fan_speed') throw new Error('Slider must bind its command output');
   }
   result.data.children.forEach(visit);
   return { ast: result.data, bindings: [...bindings].sort() };
+}
+
+export function parseReadOnlyScene(xml: string) {
+  const parsed = parseScene(xml);
+  function visit(node: SceneNode) {
+    if (node.kind === 'Slider' || node.kind === 'Button' || node.kind === 'ActionRow') {
+      throw new Error('Agent scenes are read-only');
+    }
+    if ('children' in node) node.children.forEach(visit);
+  }
+  parsed.ast.children.forEach(visit);
+  return parsed;
 }

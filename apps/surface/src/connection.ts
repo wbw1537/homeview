@@ -6,6 +6,13 @@ export function useSurface() {
   const query = new URLSearchParams(location.search);
   const id = surfaceId.safeParse(query.get('surface')).data ?? 'dev-preview';
   const connected = ref(false);
+  const features = ref({ agent: false, artifacts: false, voice: false });
+  const agent = shallowRef<Extract<import('@homeview/protocol').ServerMessage, { type: 'agent.result' }>>();
+  const artifactMessage = ref('');
+  let agentRequest: string | undefined;
+  let artifactRequest: string | undefined;
+  const airSource = ref<'mock' | 'homeassistant'>('mock');
+  const pill = shallowRef<{label: string; expiresAt: number} | null>(null);
   const presence = ref<Presence>('ambient');
   const active = ref('clock');
   const scenes = shallowRef<SceneRecord[]>([]);
@@ -37,7 +44,12 @@ export function useSurface() {
     connected.value = false;
     active.value = 'clock';
     temporary.value = null;
+    pill.value = null;
     readings.value = {};
+    agentRequest = undefined;
+    artifactRequest = undefined;
+    agent.value = undefined;
+    artifactMessage.value = '';
     if (pending) finishCommand('failed', 'Connection lost. Reconnecting to confirm fan state.');
   }
   function finishCommand(status: 'succeeded' | 'failed', error?: string) {
@@ -90,6 +102,8 @@ export function useSurface() {
           case 'surface.welcome':
             if (message.surfaceId !== id) { socket.close(); return; }
             scenes.value = message.scenes;
+            airSource.value = message.airSource;
+            features.value = { agent: message.agent, artifacts: message.artifacts, voice: message.voice };
             active.value = message.activeSceneId;
             presence.value = message.presence;
             temporary.value = message.temporary;
@@ -116,6 +130,20 @@ export function useSurface() {
             seq = message.seq;
             readings.value = { ...readings.value, ...message.values };
             break;
+          case 'scene.catalog':
+            scenes.value = message.scenes;
+            active.value = message.activeSceneId;
+            break;
+          case 'agent.result':
+            if (agentRequest === message.requestId) agent.value = message;
+            break;
+          case 'artifact.result':
+            if (artifactRequest === message.requestId) {
+              artifactRequest = undefined;
+              artifactMessage.value = message.text;
+              if (message.ok && agent.value) agent.value = { ...agent.value, preview: false };
+            }
+            break;
           case 'scene.activate':
             active.value = message.sceneId;
             break;
@@ -123,7 +151,13 @@ export function useSurface() {
             if (message.scene.targets.includes(id)) temporary.value = message.scene;
             break;
           case 'scene.dismiss':
-            if (temporary.value?.ast.id === message.sceneId) temporary.value = null;
+            if (temporary.value?.ast.id === message.sceneId) {
+              temporary.value = null;
+              if (agent.value?.preview) agent.value = { ...agent.value, preview: false };
+            }
+            break;
+          case 'attention.pill':
+            pill.value = message;
             break;
           case 'surface.presence':
             presence.value = message.state;
@@ -171,6 +205,26 @@ export function useSurface() {
     receiptTimer = setTimeout(() => finishCommand('failed', 'No command confirmation received'), 4000);
   }
 
+  function ask(text: string, request: 'temporary' | 'preview') {
+    const requestId = crypto.randomUUID();
+    if (send({ type: 'agent.input', text, request, requestId })) {
+      agentRequest = requestId;
+      artifactMessage.value = '';
+      agent.value = { type: 'agent.result', requestId, status: 'thinking' };
+    }
+  }
+  function savePreview() {
+    if (agent.value?.preview && !artifactRequest
+      && send({ type: 'artifact.save', requestId: agent.value.requestId })) artifactRequest = agent.value.requestId;
+  }
+  function rollback() {
+    const requestId = crypto.randomUUID();
+    if (!artifactRequest && send({ type: 'artifact.rollback', sceneId: active.value, requestId })) artifactRequest = requestId;
+  }
+  function cancelAgent() {
+    if (agentRequest) send({ type: 'agent.cancel', requestId: agentRequest });
+  }
+
   onMounted(connect);
   onUnmounted(() => {
     alive = false;
@@ -178,7 +232,7 @@ export function useSurface() {
     clearTimeout(receiptTimer);
   });
   return {
-    id, connected, presence, active, scenes, temporary, readings, fixture, command, recovered,
+    id, connected, airSource, pill, presence, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent, active, scenes, temporary, readings, fixture, command, recovered,
     send, setOffline, invoke,
     setLatency: (enabled: boolean) => { latency = enabled ? 850 : 0; },
   };
