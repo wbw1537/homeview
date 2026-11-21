@@ -36,8 +36,16 @@ async function main() {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid HOMEVIEW_PORT');
   const host = '127.0.0.1:' + port;
   const origin = 'http://' + host;
-  const music = navidromeFromEnv(process.env);
-  const home = homeAssistantFromEnv(process.env);
+  const [music, home] = await Promise.all([
+    navidromeFromEnv(process.env).catch(() => {
+      console.warn('Navidrome integration unavailable. Check its endpoint and service credential.');
+      return undefined;
+    }),
+    homeAssistantFromEnv(process.env).catch(() => {
+      console.warn('Home Assistant integration unavailable. Check sensor bindings and service credential.');
+      return undefined;
+    }),
+  ]);
   const agent = await agentFromEnv(process.env).catch(() => {
     console.warn('Agent integration unavailable. Check the loopback endpoint and service credential.');
     return undefined;

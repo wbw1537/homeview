@@ -1,8 +1,7 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { z } from 'zod';
 import type { Reading } from '@homeview/protocol';
 import { providerUrl, readBytes } from './adapters/http';
+import { serviceCredential } from './credentials';
 
 const output = z.strictObject({
   version: z.literal(1), text: z.string().max(3000), speech: z.string().min(1).max(500).optional(),
@@ -19,8 +18,7 @@ export type Agent = (turn: AgentTurn, signal: AbortSignal) => Promise<z.infer<ty
 
 export async function agentFromEnv(env: NodeJS.ProcessEnv): Promise<Agent | undefined> {
   const url = env.HOMEVIEW_AGENT_URL;
-  const token = env.HOMEVIEW_AGENT_TOKEN ?? (url && env.CREDENTIALS_DIRECTORY
-    ? (await readFile(join(env.CREDENTIALS_DIRECTORY, 'homeview-agent-token'), 'utf8')).trim() : undefined);
+  const token = url ? await serviceCredential(env, 'HOMEVIEW_AGENT_TOKEN', 'homeview-agent-token') : env.HOMEVIEW_AGENT_TOKEN;
   if (!url && !token) return;
   if (!url || !token || token.length < 24 || !/^[!-~]+$/.test(token)) throw new Error('Incomplete Agent configuration');
   const base = providerUrl(url);

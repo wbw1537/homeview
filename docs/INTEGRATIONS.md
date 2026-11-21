@@ -58,3 +58,9 @@ running Playwright, set `HOMEVIEW_AGENT_URL=http://127.0.0.1:4180`,
 variables to fixture values, and `HOMEVIEW_ARTIFACT_DIR` to an empty
 temporary directory. Run `npm run test:browser`. Playwright launches the
 Surface Runtime on 4174 and uses Chromium's fake audio input.
+
+For a systemd deployment, the server can also read `homeview-navidrome-password`
+and `homeview-ha-token` from its credential directory. Keep the source files
+root-owned and mode 0600, and use `LoadCredential=` in the service drop-in.
+The non-secret URL, account name and sensor mapping remain service settings.
+The adapters are opt-in and continue to use environment values for local tests.

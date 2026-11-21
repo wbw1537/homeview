@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { RequestListener } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { airAttention, mediaSelection } from '../apps/server/src/attention';
-import { homeAssistant } from '../apps/server/src/adapters/homeassistant';
-import { navidrome } from '../apps/server/src/adapters/navidrome';
+import { homeAssistant, homeAssistantFromEnv } from '../apps/server/src/adapters/homeassistant';
+import { navidrome, navidromeFromEnv } from '../apps/server/src/adapters/navidrome';
 import { loadArtifacts } from '../apps/server/src/artifacts';
 import { parseReadOnlyScene } from '../apps/server/src/live-xml';
 import { StateBus } from '../apps/server/src/state';
+import { serviceCredential } from '../apps/server/src/credentials';
 import { voiceFromEnv } from '../apps/server/src/voice';
 
 async function stub(handler: RequestListener) {
@@ -151,4 +152,21 @@ test('voice adapter uses OpenAI-style multipart STT and bounded TTS response', a
   assert(adapter);
   assert.equal((await adapter.transcribe(Buffer.from('fixture-opus'), 'audio/webm', signal())).text, '书房空气怎么样？');
   assert.equal((await adapter.speak('空气数据', signal())).type, 'audio/wav');
+});
+
+test('supports optional systemd credentials without changing local environment-based setup', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'homeview-credentials-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const env = { CREDENTIALS_DIRECTORY: directory };
+  assert.equal(await navidromeFromEnv(env), undefined);
+  assert.equal(await homeAssistantFromEnv(env), undefined);
+  await writeFile(join(directory, 'homeview-navidrome-password'), ' fixture password \n', { mode: 0o600 });
+  await writeFile(join(directory, 'homeview-ha-token'), 'fixture-token\r\n', { mode: 0o600 });
+  assert.equal(await serviceCredential(env, 'HOMEVIEW_NAVIDROME_PASSWORD', 'homeview-navidrome-password'), ' fixture password ');
+  assert.equal(await serviceCredential({ ...env, HOMEVIEW_HA_TOKEN: 'fixture-env' }, 'HOMEVIEW_HA_TOKEN', 'homeview-ha-token'), 'fixture-env');
+  assert(await navidromeFromEnv({ ...env, HOMEVIEW_NAVIDROME_URL: 'https://example.invalid', HOMEVIEW_NAVIDROME_USER: 'example' }));
+  assert(await homeAssistantFromEnv({ ...env, HOMEVIEW_HA_URL: 'https://example.invalid',
+    HOMEVIEW_HA_SENSORS: '{"co2":"sensor.example_co2"}' }));
+  await assert.rejects(homeAssistantFromEnv({ HOMEVIEW_HA_URL: 'https://example.invalid', HOMEVIEW_HA_SENSORS: '{"co2":"sensor.example_co2"}' }),
+    /Incomplete Home Assistant configuration/);
 });

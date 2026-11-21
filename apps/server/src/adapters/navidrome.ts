@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { Reading } from '@homeview/protocol';
 import { providerUrl, readBytes } from './http';
+import { serviceCredential } from '../credentials';
 
 const mime = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const report = z.object({
@@ -78,10 +79,11 @@ export function navidrome(config: { url: string; username: string; password: str
   return { poll, artwork };
 }
 
-export function navidromeFromEnv(env: NodeJS.ProcessEnv) {
+export async function navidromeFromEnv(env: NodeJS.ProcessEnv) {
   const url = env.HOMEVIEW_NAVIDROME_URL;
   const username = env.HOMEVIEW_NAVIDROME_USER;
-  const password = env.HOMEVIEW_NAVIDROME_PASSWORD;
+  const password = url ? await serviceCredential(env, 'HOMEVIEW_NAVIDROME_PASSWORD', 'homeview-navidrome-password')
+    : env.HOMEVIEW_NAVIDROME_PASSWORD;
   if (!url && !username && !password) return;
   if (!url || !username || !password) throw new Error('Incomplete Navidrome configuration');
   const playerId = env.HOMEVIEW_NAVIDROME_PLAYER_ID === undefined ? undefined : Number(env.HOMEVIEW_NAVIDROME_PLAYER_ID);

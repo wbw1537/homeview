@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Reading } from '@homeview/protocol';
 import { providerUrl, readBytes } from './http';
+import { serviceCredential } from '../credentials';
 
 const sensorId = z.string().regex(/^sensor\.[a-z0-9_]+$/).max(160);
 const mapping = z.strictObject({ co2: sensorId.optional(), pm25: sensorId.optional(),
@@ -39,9 +40,9 @@ export function homeAssistant(config: { url: string; token: string; sensors: z.i
   return { poll };
 }
 
-export function homeAssistantFromEnv(env: NodeJS.ProcessEnv) {
+export async function homeAssistantFromEnv(env: NodeJS.ProcessEnv) {
   const url = env.HOMEVIEW_HA_URL;
-  const token = env.HOMEVIEW_HA_TOKEN;
+  const token = url ? await serviceCredential(env, 'HOMEVIEW_HA_TOKEN', 'homeview-ha-token') : env.HOMEVIEW_HA_TOKEN;
   const raw = env.HOMEVIEW_HA_SENSORS;
   if (!url && !token && !raw) return;
   if (!url || !token || !raw) throw new Error('Incomplete Home Assistant configuration');
