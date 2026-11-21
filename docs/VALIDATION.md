@@ -66,3 +66,34 @@ at the acceptance sample. Chromium memory is separate.
 The board runs the fixture Agent. Navidrome, HA, model inference and voice
 providers require separate live configuration. Physical touch, microphones,
 acoustic measurements, and an actual board reboot remain unverified.
+
+## Live provider checks
+
+NodeDeck reached the existing Navidrome LAN and TLS ping endpoints with
+HTTP 200. Home Assistant's API responded with its expected unauthenticated
+401. Account-scoped playback and HA entity readings require approved service
+credentials. The systemd credential path passed a focused test and all five
+browser regressions. The updated HomeView unit/integration suite passed ten
+tests.
+
+The separate Agent's real Pi SDK generated valid Live XML through the local
+Qwen3-1.7B llama.cpp endpoint for a directed request. Chromium displayed the
+bound fixture in 11.9 s. A less specific request failed to produce a valid
+card within its deadline. The benchmark ran on Fedora; NodeDeck uses the
+fixture Agent.
+
+A disposable Speaches CPU instance, pinned to digest
+`sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8`,
+ran with a 3-CPU and 2-GiB limit. `Systran/faster-whisper-base` in CPU int8
+mode returned Mandarin through HomeView's authenticated voice endpoint.
+Two requests used the [same public 16 kHz test clip](https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2023-03-28/blob/main/test_wavs/0.wav).
+They took 2.28 s cold and 1.30 s warm after the model installation.
+The STT-only container used about 375 MiB at the final sample.
+
+Mandarin speech synthesis remains unverified. The tested Kokoro voice hit
+the [upstream Mandarin phonemizer failure](https://github.com/speaches-ai/speaches/issues/647).
+Piper huayan returned HTTP 200 and only 2092 bytes of WAV for the test
+sentence. Whisper returned an empty transcript for that output. HomeView
+rejected the empty transcript and preserved text input. The tests used a
+public prerecorded clip and did not exercise a physical microphone, speaker,
+echo cancellation, or real-room latency.

@@ -5,8 +5,8 @@
 | P0 | Scoped to development and deployment | Separate repositories and NodeDeck readiness. Environment audit document omitted per request. |
 | P1 | Deployed and retained | Local clock, XML renderer, mock air and fan, multi-Surface WebSocket, reconnect and targeted expiry. |
 | P2 | Runtime deployed, providers pending | Navidrome report, expiring cover access, whitelisted HA sensors, manual hold, fallback and CO₂ hysteresis. Production accounts and entity bindings are pending. |
-| P3 | Fixture Agent deployed on NodeDeck | Standalone Pi Agent, restricted MCP reads, text, cancellation and targeted temporary XML. Live model and Homelab MCP credentials are pending. |
-| P4 | Local browser and HTTP fixtures | Record/transcribe/Agent/speech and playback stop. Real provider and acoustic measurements are pending. |
+| P3 | Fixture Agent on NodeDeck, local Pi model tested | Standalone Pi Agent, restricted MCP reads, text, cancellation and targeted temporary XML. Production model and Homelab MCP credentials are pending. |
+| P4 | Real Mandarin transcription verified on Fedora | Browser audio flow tested with fixtures. Mandarin synthesis and hardware acoustics remain pending. |
 | P5 | Deployed and verified on NodeDeck | Read-only pinned preview, persistent version history, activation and rollback. |
 | P6 | Deferred | Isolated Micro-Driver execution, physical presence, wake word and AstrBot migration. |
 
