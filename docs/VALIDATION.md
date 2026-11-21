@@ -44,5 +44,25 @@ checks the exact offered tool list, approved Windmill read, and tool-generated
 scene response.
 
 These fixtures did not carry production data or call actual providers.
-NodeDeck remains on the separately verified P1 release. Real credentials and
-provider latency are still required for live acceptance.
+These local checks preceded the NodeDeck fixture rollout below. Real provider
+credentials and measured provider latency are still required for live acceptance.
+
+
+## NodeDeck fixture Agent rollout
+
+CR-20261122-002 deployed Surface commit `2d8ce090ba0db5ddefd111c0885f91a6aa54b95a`
+and independent fixture Agent commit `5116aa87f353af95e3f819badea050dd2cdcb0e5`.
+On ARM64, the fixture Agent returned a targeted temporary XML card, Chromium
+displayed it on the existing 1920×1080 Cage output, and dismissal worked.
+The secondary Surface received no temporary Scene.
+[Actual board output](screenshots/nodedeck-agent.webp).
+
+A second board runtime with temporary state verified preview, pin, process
+restart, rollback, and fallback to the clock with corrupt artifact history.
+The kiosk's new saved-scene registry started empty. Ports 4173 and 4180 were
+bound to loopback. The two service cgroups used about 24.6 MiB and 18.1 MiB
+at the acceptance sample. Chromium memory is separate.
+
+The board runs the fixture Agent. Navidrome, HA, model inference and voice
+providers require separate live configuration. Physical touch, microphones,
+acoustic measurements, and an actual board reboot remain unverified.
