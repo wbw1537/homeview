@@ -1,0 +1,31 @@
+{
+  "name": "homeview",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "build": "vite build && node scripts/build.mjs",
+    "start": "node dist/runtime.cjs",
+    "check": "vue-tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {
+    "saxes": "6.0.0",
+    "vue": "3.5.46",
+    "ws": "8.21.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.1",
+    "@types/node": "22.19.19",
+    "@types/ws": "8.18.1",
+    "@vitejs/plugin-vue": "6.0.7",
+    "esbuild": "0.27.7",
+    "tsx": "4.22.4",
+    "typescript": "5.9.3",
+    "vite": "7.3.6",
+    "vue-tsc": "3.2.6"
+  }
+}

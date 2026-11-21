@@ -1,0 +1,7 @@
+<Scene id="clock" label="Clock" mode="pinned" tone="neutral" backdrop="ambient:lake">
+  <Stack gap="sm">
+    <Text role="eyebrow">Ambient clock</Text>
+    <Text role="clock" bind="$clock.time" maxLines="1" />
+    <Text role="body" bind="$clock.date" />
+  </Stack>
+</Scene>

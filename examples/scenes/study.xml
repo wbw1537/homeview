@@ -1,0 +1,21 @@
+<Scene id="study" label="Study air" mode="pinned" tone="cyan" backdrop="ambient:study">
+  <Split ratio="50:50">
+    <Stack gap="md">
+      <Text role="eyebrow">Microclimate · Mock data</Text>
+      <Text role="title">Study air</Text>
+      <Text role="body" bind="$air.summary" />
+      <Metric value="$air.co2" unit="ppm" label="Carbon dioxide" />
+      <Stack direction="row" gap="lg">
+        <Metric value="$air.temperature" unit="°C" label="Temperature" />
+        <Metric value="$air.humidity" unit="%" label="Humidity" />
+      </Stack>
+      <Text role="caption" bind="$air.updated_label" />
+    </Stack>
+    <Stack variant="glass" gap="lg">
+      <Sparkline data="$air.co2_series" label="CO₂ over the last hour" />
+      <Metric value="$air.pm25" unit="µg/m³" label="Fine particles · PM₂.₅" />
+      <Slider value="$air.fan_speed" min="0" max="100" step="5" label="Mock purifier fan" onChange="cmd:air.set_fan_speed" />
+      <ActionRow><Button label="Reset fan" onPress="cmd:air.reset_fan" /></ActionRow>
+    </Stack>
+  </Split>
+</Scene>

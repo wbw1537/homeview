@@ -1,0 +1,185 @@
+import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { serverMessage, surfaceId } from '@homeview/protocol';
+import type { ClientMessage, Fixture, Presence, Reading, SceneRecord } from '@homeview/protocol';
+
+export function useSurface() {
+  const query = new URLSearchParams(location.search);
+  const id = surfaceId.safeParse(query.get('surface')).data ?? 'dev-preview';
+  const connected = ref(false);
+  const presence = ref<Presence>('ambient');
+  const active = ref('clock');
+  const scenes = shallowRef<SceneRecord[]>([]);
+  const temporary = shallowRef<SceneRecord | null>(null);
+  const readings = shallowRef<Record<string, Reading>>({});
+  const fixture = ref<Fixture>('clear');
+  const recovered = ref(0);
+  const command = ref<{ status: 'pending' | 'accepted' | 'succeeded' | 'failed'; error?: string }>();
+  let pending: string | undefined;
+  let receiptTimer: ReturnType<typeof setTimeout> | undefined;
+  let ws: WebSocket | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let latency = 0;
+  let offline = false;
+  let alive = true;
+  let generation = 0;
+  let attempts = 0;
+  let seq: number | undefined;
+  let waiting = false;
+  const delayed = new Set<ReturnType<typeof setTimeout>>();
+
+  function send(message: ClientMessage) {
+    const socket = ws;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  }
+  function loseConnection() {
+    connected.value = false;
+    active.value = 'clock';
+    temporary.value = null;
+    readings.value = {};
+    if (pending) finishCommand('failed', 'Connection lost. Reconnecting to confirm fan state.');
+  }
+  function finishCommand(status: 'succeeded' | 'failed', error?: string) {
+    pending = undefined;
+    clearTimeout(receiptTimer);
+    command.value = { status, error };
+  }
+  function schedule() {
+    if (offline || !alive) return;
+    clearTimeout(retry);
+    retry = setTimeout(connect, Math.min(750 * 2 ** attempts++, 8000));
+  }
+  async function connect() {
+    if (offline || !alive) return;
+    const epoch = ++generation;
+    try {
+      const session = await fetch('/api/session', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+      if (!session.ok) throw new Error('Session unavailable');
+    } catch {
+      if (epoch === generation) schedule();
+      return;
+    }
+    if (epoch !== generation) return;
+    const socket = new WebSocket('ws://' + location.host + '/ws/surface');
+    ws = socket;
+    seq = undefined;
+    waiting = false;
+    const deadline = setTimeout(() => socket.close(), 6000);
+    socket.onopen = () => {
+      send({ type: 'surface.hello', surfaceId: id, touch: navigator.maxTouchPoints > 0 });
+    };
+    socket.onclose = () => {
+      clearTimeout(deadline);
+      if (epoch !== generation) return;
+      for (const timer of delayed) clearTimeout(timer);
+      delayed.clear();
+      loseConnection();
+      ws = undefined;
+      schedule();
+    };
+    socket.onmessage = event => {
+      function apply() {
+        if (ws !== socket || epoch !== generation) return;
+        let raw: unknown;
+        try { raw = JSON.parse(event.data); } catch { socket.close(); return; }
+        const parsed = serverMessage.safeParse(raw);
+        if (!parsed.success) { socket.close(); return; }
+        const message = parsed.data;
+        switch (message.type) {
+          case 'surface.welcome':
+            if (message.surfaceId !== id) { socket.close(); return; }
+            scenes.value = message.scenes;
+            active.value = message.activeSceneId;
+            presence.value = message.presence;
+            temporary.value = message.temporary;
+            seq = message.stateSeq;
+            break;
+          case 'state.snapshot':
+            if (seq === undefined || message.seq < seq) { socket.close(); return; }
+            clearTimeout(deadline);
+            if (waiting) recovered.value++;
+            waiting = false;
+            seq = message.seq;
+            readings.value = message.values;
+            fixture.value = message.fixture;
+            attempts = 0;
+            connected.value = true;
+            break;
+          case 'state.patch':
+            if (waiting || seq === undefined || message.seq <= seq) break;
+            if (message.seq !== seq + 1) {
+              waiting = true;
+              send({ type: 'state.resync' });
+              break;
+            }
+            seq = message.seq;
+            readings.value = { ...readings.value, ...message.values };
+            break;
+          case 'scene.activate':
+            active.value = message.sceneId;
+            break;
+          case 'scene.upsert':
+            if (message.scene.targets.includes(id)) temporary.value = message.scene;
+            break;
+          case 'scene.dismiss':
+            if (temporary.value?.ast.id === message.sceneId) temporary.value = null;
+            break;
+          case 'surface.presence':
+            presence.value = message.state;
+            break;
+          case 'command.result':
+            if (message.requestId !== pending) break;
+            if (message.status === 'accepted') command.value = { status: 'accepted' };
+            else finishCommand(message.status, message.error);
+            break;
+        }
+      }
+      // Preserve WebSocket ordering when the delay toggle changes during a burst.
+      if (latency || delayed.size) {
+        const timer = setTimeout(() => {
+          delayed.delete(timer);
+          apply();
+        }, latency || 850);
+        delayed.add(timer);
+      } else apply();
+    };
+  }
+
+  function setOffline(enabled: boolean) {
+    offline = enabled;
+    generation++;
+    clearTimeout(retry);
+    for (const timer of delayed) clearTimeout(timer);
+    delayed.clear();
+    ws?.close();
+    ws = undefined;
+    loseConnection();
+    if (!offline) void connect();
+  }
+
+  function invoke(handle: 'cmd:air.set_fan_speed' | 'cmd:air.reset_fan', value?: number) {
+    if (pending) return;
+    const requestId = crypto.randomUUID();
+    if (!send({ type: 'command.invoke', command: handle, requestId,
+      ...(value !== undefined && { payload: { value } }) })) {
+      command.value = { status: 'failed', error: 'Runtime unavailable' };
+      return;
+    }
+    pending = requestId;
+    command.value = { status: 'pending' };
+    receiptTimer = setTimeout(() => finishCommand('failed', 'No command confirmation received'), 4000);
+  }
+
+  onMounted(connect);
+  onUnmounted(() => {
+    alive = false;
+    setOffline(true);
+    clearTimeout(receiptTimer);
+  });
+  return {
+    id, connected, presence, active, scenes, temporary, readings, fixture, command, recovered,
+    send, setOffline, invoke,
+    setLatency: (enabled: boolean) => { latency = enabled ? 850 : 0; },
+  };
+}

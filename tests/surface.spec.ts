@@ -1,0 +1,75 @@
+import { expect, test } from '@playwright/test';
+
+test('renders XML, changes fixtures, acknowledges mock input, and recovers from gaps and disconnect', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/?surface=dev-preview');
+  await expect(page.getByText('Mock runtime')).toBeVisible();
+  await expect(page.locator('.text-clock')).toHaveText(/^\d{2}:\d{2}$/);
+  await page.screenshot({ path: info.outputPath('clock.png') });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 950, y: 500 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 760, y: 505 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByRole('heading', { name: 'Study air' })).toBeVisible();
+  await expect(page.getByText('612')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('air.png') });
+  await page.getByRole('button', { name: 'Debug controls' }).click();
+  await page.getByLabel('Fixture').selectOption('window_closed');
+  await expect(page.getByText('1248')).toBeVisible();
+  await page.getByLabel('Fixture').selectOption('stale');
+  await expect(page.getByText('Stale', { exact: true }).first()).toBeVisible();
+  await page.getByLabel('Fixture').selectOption('unknown');
+  await expect(page.getByText('Unknown', { exact: true }).first()).toBeVisible();
+  await page.getByLabel('Fixture').selectOption('clear');
+  await page.getByLabel('Presence').selectOption('near');
+  await expect(page.locator('.surface')).toHaveClass(/presence-near/);
+  await page.getByRole('button', { name: 'Temporary event' }).click();
+  await expect(page.getByText('Open the window?')).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss event' }).click();
+  await expect(page.getByText('Open the window?')).toBeHidden();
+  await page.getByRole('button', { name: '850 ms delay' }).click();
+  await page.getByRole('button', { name: 'Inject sequence gap' }).click();
+  await expect(page.getByText('Resyncs 1')).toBeVisible();
+  await page.getByRole('button', { name: '850 ms delay' }).click();
+  const slider = page.getByRole('slider');
+  await slider.press('ArrowRight');
+  await expect(page.getByText('Mock fan updated')).toBeVisible();
+  await expect(slider).toHaveValue('30');
+  await page.getByRole('button', { name: 'Reset fan' }).click();
+  await expect(slider).toHaveValue('25');
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(page.getByText('Offline · local clock')).toBeVisible();
+  await expect(page.locator('.text-clock')).toBeVisible();
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(page.getByText('Mock runtime')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Study air' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('works on offline reload after caching the application', async ({ page, context }) => {
+  await page.goto('/');
+  await expect(page.getByText('Mock runtime')).toBeVisible();
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText('Offline · local clock')).toBeVisible();
+  await expect(page.locator('.text-clock')).toHaveText(/^\d{2}:\d{2}$/);
+  expect(await page.locator('.lake-backdrop').count()).toBe(1);
+  await context.setOffline(false);
+  await expect(page.getByText('Mock runtime')).toBeVisible();
+});
+
+test('expires a targeted temporary scene while keeping the pinned selection', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto('/?surface=desk-main');
+  await page.goto('/?surface=ttl-test');
+  await expect(other.getByText('Mock runtime')).toBeVisible();
+  await expect(page.getByText('Mock runtime')).toBeVisible();
+  await page.getByRole('button', { name: 'Debug controls' }).click();
+  await page.getByRole('button', { name: 'Temporary event' }).click();
+  await expect(page.getByText('Open the window?')).toBeVisible();
+  await expect(other.getByText('Open the window?')).toBeHidden();
+  await expect(page.getByText('Open the window?')).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator('.text-clock')).toBeVisible();
+});
