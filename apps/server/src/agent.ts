@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { z } from 'zod';
 import type { Reading } from '@homeview/protocol';
 import { providerUrl, readBytes } from './adapters/http';
@@ -15,11 +17,12 @@ export interface AgentTurn {
 }
 export type Agent = (turn: AgentTurn, signal: AbortSignal) => Promise<z.infer<typeof output>>;
 
-export function agentFromEnv(env: NodeJS.ProcessEnv): Agent | undefined {
+export async function agentFromEnv(env: NodeJS.ProcessEnv): Promise<Agent | undefined> {
   const url = env.HOMEVIEW_AGENT_URL;
-  const token = env.HOMEVIEW_AGENT_TOKEN;
+  const token = env.HOMEVIEW_AGENT_TOKEN ?? (url && env.CREDENTIALS_DIRECTORY
+    ? (await readFile(join(env.CREDENTIALS_DIRECTORY, 'homeview-agent-token'), 'utf8')).trim() : undefined);
   if (!url && !token) return;
-  if (!url || !token || token.length < 24) throw new Error('Incomplete Agent configuration');
+  if (!url || !token || token.length < 24 || !/^[!-~]+$/.test(token)) throw new Error('Incomplete Agent configuration');
   const base = providerUrl(url);
   if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1' || base.pathname !== '/') {
     throw new Error('Agent URL must be a dedicated loopback HTTP origin');

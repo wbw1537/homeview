@@ -13,3 +13,24 @@ ssh -N -L 4173:127.0.0.1:4173 root@node-deck.lan
 ```
 
 Then open [the board preview](http://127.0.0.1:4173/?surface=dev-preview). Use a separate Surface ID to keep the kiosk's current view independent. The debug fixtures remain shared.
+
+## Optional local Agent demo
+
+The independent Agent repo builds a fixture-only module with
+`npm run build:fixture`. Install that module in a versioned release under
+`/opt/homeview-agent/releases/`, link `/opt/homeview-agent/current` to it,
+and install the Agent repo's unit as `/etc/systemd/system/homeview-agent.service`.
+
+Create `/etc/homeview/agent-token` as a new root-owned, mode-0600 file with a
+dedicated random token. Both units read it through the systemd credential
+directory. Install [the Surface drop-in](homeview-agent.conf) as
+`/etc/systemd/system/homeview.service.d/agent.conf`. It pulls in the local
+Agent on port 4180 and gives HomeView a private state directory for saved
+scenes. Keep /var/lib/homeview with the board's writable application data.
+The fixture release starts without a model provider or an external network
+dependency.
+
+For rollback to the P1 release, restore the previous HomeView release link
+and remove the Agent drop-in before restarting HomeView. Then stop the fixture
+unit. Keep saved-scene data for recovery. Reload Chromium once after switching
+between protocol releases.

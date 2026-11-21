@@ -38,11 +38,17 @@ async function main() {
   const origin = 'http://' + host;
   const music = navidromeFromEnv(process.env);
   const home = homeAssistantFromEnv(process.env);
-  const agent = agentFromEnv(process.env);
+  const agent = await agentFromEnv(process.env).catch(() => {
+    console.warn('Agent integration unavailable. Check the loopback endpoint and service credential.');
+    return undefined;
+  });
   const voice = agent && voiceFromEnv(process.env);
   const scenes = await loadScenes(join(__dirname, 'scenes'));
   const artifacts = await loadArtifacts(process.env.HOMEVIEW_ARTIFACT_DIR,
-    new Set([...scenes.pinned.map(scene => scene.ast.id), scenes.windowScene.ast.id]));
+    new Set([...scenes.pinned.map(scene => scene.ast.id), scenes.windowScene.ast.id])).catch(() => {
+    console.warn('Saved scenes unavailable. Check the artifact directory and stored history.');
+    return undefined;
+  });
   const runtime = createRuntime(scenes, { music, home, agent, artifacts, voice: Boolean(voice) });
   let voiceInFlight = 0;
   const server = createServer({ requestTimeout: 12000, headersTimeout: 5000 }, async (req, res) => {
