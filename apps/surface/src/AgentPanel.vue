@@ -13,7 +13,7 @@ const props = defineProps<{
   artifactMessage?: string;
 }>();
 const emit = defineEmits<{
-  send: [text: string, request: 'temporary' | 'preview'];
+  send: [text: string, request: 'temporary' | 'preview', inputMode?: 'text' | 'speech'];
   cancel: [];
   save: [];
   rollback: [];
@@ -31,9 +31,9 @@ let audio: HTMLAudioElement | undefined;
 let url: string | undefined;
 let generation = 0;
 
-function submit(request: 'temporary' | 'preview') {
+function submit(request: 'temporary' | 'preview', inputMode?: 'speech') {
   if (text.value.trim() && props.enabled && !props.busy) {
-    emit('send', text.value.trim(), request);
+    emit('send', text.value.trim(), request, inputMode);
     text.value = '';
   }
 }
@@ -85,7 +85,7 @@ async function record() {
         const result: { text: string } = await response.json();
         if (epoch !== generation) return;
         text.value = result.text;
-        submit('temporary');
+        submit('temporary', 'speech');
       } catch {
         if (epoch === generation) voiceError.value = 'Transcription unavailable. You can still type.';
       } finally {

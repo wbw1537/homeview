@@ -205,9 +205,9 @@ export function useSurface() {
     receiptTimer = setTimeout(() => finishCommand('failed', 'No command confirmation received'), 4000);
   }
 
-  function ask(text: string, request: 'temporary' | 'preview') {
+  function ask(text: string, request: 'temporary' | 'preview', inputMode?: 'text' | 'speech') {
     const requestId = crypto.randomUUID();
-    if (send({ type: 'agent.input', text, request, requestId })) {
+    if (send({ type: 'agent.input', text, request, requestId, inputMode })) {
       agentRequest = requestId;
       artifactMessage.value = '';
       agent.value = { type: 'agent.result', requestId, status: 'thinking' };

@@ -33,6 +33,7 @@ type Integrations = {
   agent?: Agent;
   artifacts?: Awaited<ReturnType<typeof loadArtifacts>>;
   voice?: boolean;
+  speaker?: boolean;
 };
 
 export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
@@ -134,8 +135,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   }
 
   async function askAgent(ws: WebSocket, id: string, group: Surface,
-    message: { requestId: string; text: string; request: 'temporary' | 'preview' }) {
-    const { requestId, text, request } = message;
+    message: { requestId: string; text: string; request: 'temporary' | 'preview'; inputMode?: 'text' | 'speech' }) {
+    const { requestId, text, request, inputMode = 'text' } = message;
     const agent = integrations.agent;
     const result = (status: 'thinking' | 'failed' | 'cancelled', text?: string) =>
       send(ws, { type: 'agent.result', requestId, status, text });
@@ -147,7 +148,10 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     result('thinking');
     try {
       const state = Object.fromEntries(Object.entries(bus.values).filter(([key]) => key !== 'media.cover'));
-      const output = await agent({ sessionId: id, text, request, state }, signal);
+      const replyModes: ('text' | 'speech')[] = ['text'];
+      if (inputMode === 'speech' && integrations.speaker) replyModes.push('speech');
+      const output = await agent({ sessionId: id, text, request, state,
+        originSurfaceId: id, inputMode, replyModes }, signal);
       signal.throwIfAborted();
       if (output.scene) {
         const { ast, bindings } = parseReadOnlyScene(output.scene.xml);

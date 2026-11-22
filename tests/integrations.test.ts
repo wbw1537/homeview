@@ -29,20 +29,33 @@ const signal = () => AbortSignal.timeout(3000);
 
 test('uses an HTTPS Agent route and a configured conversation independent of the Surface', async t => {
   const token = 'example-only-internal-agent-token';
+  const bodies: Record<string, unknown>[] = [];
   const fetch = t.mock.method(globalThis, 'fetch', async (input: URL, request: RequestInit) => {
     assert.equal(input.href, 'https://agent.invalid/internal/personal/v1/turn');
     assert.equal(request.redirect, 'error');
     assert.equal(new Headers(request.headers).get('authorization'), 'Bearer ' + token);
     const body = JSON.parse(String(request.body));
+    bodies.push(body);
     assert.equal(body.sessionId, 'local-owner');
     return Response.json({ version: 1, text: 'Test answer.' });
   });
   const config = { HOMEVIEW_AGENT_TOKEN: token, HOMEVIEW_AGENT_SESSION_ID: 'local-owner' };
   const agent = await agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'https://agent.invalid/internal/personal/' });
   assert(agent);
-  await agent({ sessionId: 'desk-main', text: 'Hello', request: 'temporary', state: {} }, signal());
-  await agent({ sessionId: 'dev-preview', text: 'Follow up', request: 'temporary', state: {} }, signal());
+  const state = { 'air.co2': { value: 1000, source: 'homeassistant', observedAt: Date.now() } } as const;
+  await agent({ sessionId: 'desk-main', text: 'Hello', request: 'temporary', state, inputMode: 'text' }, signal());
+  const updated = await agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'https://agent.invalid/internal/personal/',
+    HOMEVIEW_AGENT_TURN_CONTEXT: '1', HOMEVIEW_AGENT_SHARE_STATE: '1' });
+  assert(updated);
+  await updated({ sessionId: 'dev-preview', text: 'Follow up', request: 'temporary', state,
+    originSurfaceId: 'dev-preview', inputMode: 'speech', replyModes: ['text', 'speech'] }, signal());
   assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(bodies[0]?.state, {});
+  assert.equal(bodies[0]?.inputMode, undefined);
+  assert.deepEqual(bodies[1]?.state, state);
+  assert.equal(bodies[1]?.originSurfaceId, 'dev-preview');
+  assert.equal(bodies[1]?.inputMode, 'speech');
+  assert.deepEqual(bodies[1]?.replyModes, ['text', 'speech']);
   await assert.rejects(agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'http://agent.invalid/' }), /HTTPS/);
 });
 

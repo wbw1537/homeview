@@ -35,6 +35,17 @@ and remove the Agent drop-in before restarting HomeView. Then stop the fixture
 unit. Keep saved-scene data for recovery. Reload Chromium once after switching
 between protocol releases.
 
+## Private Debian Agent pilot
+
+The [NodeDeck drop-in](nodedeck-debian-agent.conf) targets the private TLS
+route on debian-notification and keeps HomeView's existing saved-scene
+directory. Use it only after the route and credential transfer are approved.
+The CA is a public trust anchor. The separate Debian bearer file remains
+root-only and is loaded as the existing Agent credential name. Keep the
+previous Agent drop-in and release link for fallback to the local fixture.
+The text pilot takes the default remote data policy and sends no live
+Surface readings upstream.
+
 ## Optional Navidrome integration
 
 Copy [the Navidrome drop-in](homeview-navidrome.conf) to

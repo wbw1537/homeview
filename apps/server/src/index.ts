@@ -8,6 +8,7 @@ import { navidromeFromEnv } from './adapters/navidrome';
 import { agentFromEnv } from './agent';
 import { loadArtifacts } from './artifacts';
 import { voiceFromEnv, allowedAudio } from './voice';
+import { serviceCredential } from './credentials';
 import { z } from 'zod';
 import type { IncomingMessage } from 'node:http';
 
@@ -52,8 +53,14 @@ async function main() {
   });
   let voice: ReturnType<typeof voiceFromEnv>;
   try {
-    voice = agent && voiceFromEnv(process.env);
+    if (agent && process.env.HOMEVIEW_VOICE_VIA_AGENT === '1') {
+      const url = new URL(process.env.HOMEVIEW_AGENT_URL ?? '');
+      url.pathname = url.pathname.replace(/\/$/, '') + '/v1';
+      voice = voiceFromEnv({ ...process.env, HOMEVIEW_VOICE_URL: url.href,
+        HOMEVIEW_VOICE_API_KEY: await serviceCredential(process.env, 'HOMEVIEW_AGENT_TOKEN', 'homeview-agent-token') });
+    } else voice = agent && voiceFromEnv(process.env);
   } catch {
+    voice = undefined;
     console.warn('Voice integration unavailable. Check the Voice Gateway endpoint.');
   }
   const scenes = await loadScenes(join(__dirname, 'scenes'));
@@ -62,7 +69,8 @@ async function main() {
     console.warn('Saved scenes unavailable. Check the artifact directory and stored history.');
     return undefined;
   });
-  const runtime = createRuntime(scenes, { music, home, agent, artifacts, voice: Boolean(voice) });
+  const runtime = createRuntime(scenes, { music, home, agent, artifacts, voice: Boolean(voice),
+    speaker: Boolean(voice) && process.env.HOMEVIEW_AUDIO_OUTPUT === '1' });
   let voiceInFlight = 0;
   const server = createServer({ requestTimeout: 12000, headersTimeout: 5000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

@@ -23,9 +23,12 @@ Home Assistant publish namespaced typed readings with sources and timestamps.
 The shell can show a transient `attention.pill`. A `scene.catalog` replaces
 the pinned catalog and includes the current Surface's selection.
 
-`agent.input` and `agent.cancel` use a request UUID. HomeView sends a bounded
-state snapshot to the local Agent's versioned `POST /v1/turn`, verifies the
-result, and validates read-only XML before publication. `agent.result` returns
+`agent.input` and `agent.cancel` use a request UUID. `agent.input` can also
+identify transcribed speech through `inputMode`. The runtime maps the local
+Surface to the configured Agent conversation and delivery modes. Local
+provider state travels to a remote Agent only when explicitly enabled.
+HomeView calls the Agent's versioned `POST /v1/turn`, verifies the result,
+and validates read-only XML before publication. `agent.result` returns
 the status, text, and optional speech. An approved pinned preview is temporarily
 visible only on the requesting Surface. `artifact.save` identifies the
 preview by its request UUID, and `artifact.rollback` identifies the active saved

@@ -194,3 +194,14 @@ CR-20261122-006 deployed the actual Pi process to Debian loopback at
 127.0.0.1:4180. DeepSeek chat and `speak`, same-session recall after the
 planned container restart, and separate-session isolation passed. A private
 cross-host route, production MCP and a deployed Voice Gateway remain open.
+
+### Audio through the Personal Agent API
+
+The development build passed eleven unit and integration tests and all five
+Chromium tests. The browser test kept the Surface on the Agent audio API during
+recording, recognition, and playback. A separate Fedora loopback smoke test used
+actual SenseVoice and Kokoro models behind the Agent HTTP process. An upstream
+public Mandarin clip preserved all three reference phrases in 0.527 s. A fixed
+Mandarin sentence returned a 9,069-byte MP3 in 4.063 s. After stopping the
+Gateway, the Surface audio endpoint returned 502 while authenticated text
+returned 200. This did not use a production microphone, speaker, or cloud API.

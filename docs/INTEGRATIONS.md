@@ -32,6 +32,12 @@ credential store. Optionally set `HOMEVIEW_AGENT_SESSION_ID` to the operator's
 stable conversation ID. The client still sends previews and temporary Scenes
 only to the requesting Surface.
 
+HTTPS Agent requests omit local provider readings by default. Set
+`HOMEVIEW_AGENT_SHARE_STATE=1` only for an approved remote data path. Set
+`HOMEVIEW_AGENT_TURN_CONTEXT=1` when the remote Agent supports origin and
+delivery fields. The legacy loopback fixture can continue on the original
+turn schema.
+
 Set `HOMEVIEW_ARTIFACT_DIR` to an absolute directory dedicated to a single
 HomeView process to enable pinned previews. **Preview pinned scene** creates a
 temporary preview. **Save and pin** commits a read-only XML revision and
@@ -42,7 +48,14 @@ scenes, while a fresh Surface begins at its default scene.
 
 ## Browser audio
 
-Set `HOMEVIEW_VOICE_URL` to the Voice Gateway base ending in `/v1`. Use
+Set `HOMEVIEW_VOICE_VIA_AGENT=1` for the Personal Agent's two audio routes.
+HomeView reuses the configured Agent address and service credential, and the
+Agent forwards to its private Voice Gateway. Set `HOMEVIEW_AUDIO_OUTPUT=1`
+on a terminal with playback. Voice input then requests a short spoken reply
+alongside text. The UI offers Play answer and Stop playback.
+
+For a standalone development provider, set `HOMEVIEW_VOICE_URL` to its API
+base ending in `/v1`. Use
 HTTPS for a separate host or HTTP on `127.0.0.1` for development. Requests
 use the stable model aliases `homeview-stt` and `homeview-tts` and the
 `default` voice. The gateway selects the underlying engines and maps voice

@@ -86,7 +86,7 @@ test('uses a separate Agent process for voice, temporary scenes, saving and roll
   await expect(page.getByText('Fixture answer. The card uses live Surface bindings.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
   await page.getByRole('button', { name: 'Dismiss event' }).click();
-  if (process.env.HOMEVIEW_VOICE_URL) {
+  if (process.env.HOMEVIEW_VOICE_URL || process.env.HOMEVIEW_VOICE_VIA_AGENT === '1') {
     await page.getByRole('button', { name: 'Record', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Stop and send' })).toBeVisible();
     await expect.poll(() => page.evaluate(() => navigator.mediaDevices !== undefined)).toBe(true);

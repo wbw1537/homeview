@@ -13,6 +13,9 @@ export interface AgentTurn {
   text: string;
   request: 'temporary' | 'preview';
   state: Record<string, Reading>;
+  originSurfaceId?: string;
+  inputMode?: 'text' | 'speech';
+  replyModes?: ('text' | 'speech')[];
 }
 export type Agent = (turn: AgentTurn, signal: AbortSignal) => Promise<z.infer<typeof output>>;
 
@@ -26,11 +29,16 @@ export async function agentFromEnv(env: NodeJS.ProcessEnv): Promise<Agent | unde
   if (base.protocol !== 'https:' && !(base.hostname === '127.0.0.1' && base.pathname === '/')) {
     throw new Error('Agent URL must use HTTPS or the local loopback origin');
   }
-  const endpoint = new URL(base.href.replace(/\/$/, '') + '/v1/turn');
-  return async (turn, signal) => {
+  const endpoint = new URL(base);
+  endpoint.pathname = base.pathname.replace(/\/$/, '') + '/v1/turn';
+  const includeContext = env.HOMEVIEW_AGENT_TURN_CONTEXT === '1' || env.HOMEVIEW_VOICE_VIA_AGENT === '1';
+  const includeState = env.HOMEVIEW_AGENT_SHARE_STATE === '1' ||
+    (base.protocol === 'http:' && env.HOMEVIEW_AGENT_SHARE_STATE !== '0');
+  return async ({ originSurfaceId, inputMode, replyModes, ...turn }, signal) => {
     const response = await fetch(endpoint, { method: 'POST', signal, redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ version: 1, ...turn, sessionId: sessionId ?? turn.sessionId }) });
+      body: JSON.stringify({ version: 1, ...turn, sessionId: sessionId ?? turn.sessionId, state: includeState ? turn.state : {},
+        ...(includeContext && { originSurfaceId, inputMode, replyModes }) }) });
     if (!response.ok) throw new Error('Agent service unavailable');
     return output.parse(JSON.parse(new TextDecoder().decode(await readBytes(response, 32_768))));
   };
