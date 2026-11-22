@@ -97,3 +97,14 @@ sentence. Whisper returned an empty transcript for that output. HomeView
 rejected the empty transcript and preserved text input. The tests used a
 public prerecorded clip and did not exercise a physical microphone, speaker,
 echo cancellation, or real-room latency.
+
+## NodeDeck Navidrome rollout
+
+CR-20261122-003 deployed Surface commit
+`feef43732d97a6ca89513b58d345205ab4084536`. The board authenticated over
+the existing TLS route and consumed the account-filtered playback response.
+At acceptance no current playback report matched the selected account.
+HomeView's live state showed `No playback reported`. The focused Chromium
+fixture verified title rendering and cover proxying. Live title and artwork
+still require a current report. The kiosk and independent fixture Agent
+remained active while HomeView restarted.
