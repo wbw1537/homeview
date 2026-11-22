@@ -182,8 +182,7 @@ The HomeView voice adapter called the independent CPU Gateway over Fedora
 loopback using its default public aliases. The gateway transcribed the
 public Mandarin clip in 0.54 s and synthesized a short fixed Mandarin
 sentence to MP3 in 4.06 s. All eleven unit and integration tests passed.
-These were development checks. NodeDeck still uses its existing fixture
-Agent.
+These development checks preceded the NodeDeck text cutover.
 
 CR-20261122-007 ran the offline Debian CPU benchmark using two cores.
 SenseVoice measured 9.84% character errors on twelve public Mandarin clips
@@ -192,8 +191,7 @@ six synthetic clips. The temporary unit and its files were removed.
 
 CR-20261122-006 deployed the actual Pi process to Debian loopback at
 127.0.0.1:4180. DeepSeek chat and `speak`, same-session recall after the
-planned container restart, and separate-session isolation passed. A private
-cross-host route, production MCP and a deployed Voice Gateway remain open.
+planned container restart, and separate-session isolation passed.
 
 ### Audio through the Personal Agent API
 
@@ -205,3 +203,20 @@ public Mandarin clip preserved all three reference phrases in 0.527 s. A fixed
 Mandarin sentence returned a 9,069-byte MP3 in 4.063 s. After stopping the
 Gateway, the Surface audio endpoint returned 502 while authenticated text
 returned 200. This did not use a production microphone, speaker, or cloud API.
+
+### NodeDeck text cutover
+
+CR-20261122-008 with amendment A1 deployed HomeView
+`aba8dfac30ad825ab3709635db4d0dd6c66a1b35` on NodeDeck and connected its text
+turns to the existing Debian Pi Agent over private HTTPS. Systemd delivered
+the dedicated public CA without opening the protected credential directory.
+Fedora received 403 at the source-IP guard. NodeDeck verified TLS and
+received 401 without a bearer. Both audio routes returned 404.
+
+Chromium submitted two synthetic turns through the deployed UI. The Chinese
+reply arrived in 462 ms. A targeted temporary Live XML card arrived in
+1,275 ms, rendered the local CO₂ binding, and left a second Surface untouched.
+Four HA signals and the Navidrome source stayed available, with the fan still
+simulated. Chromium dismissed the temporary card. The existing fixture
+process remains available for rollback. Production voice and MCP reads
+remain pending.

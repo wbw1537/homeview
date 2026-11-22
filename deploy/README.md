@@ -40,11 +40,11 @@ between protocol releases.
 The [NodeDeck drop-in](nodedeck-debian-agent.conf) targets the private TLS
 route on debian-notification and keeps HomeView's existing saved-scene
 directory. Use it only after the route and credential transfer are approved.
-The CA is a public trust anchor. The separate Debian bearer file remains
-root-only and is loaded as the existing Agent credential name. Keep the
+The public CA file and the separate bearer are provisioned under the protected
+`/etc/homeview` directory. Systemd loads both into the HomeView credential
+mount, and Node adds only the supplied CA to its trust store. Keep the
 previous Agent drop-in and release link for fallback to the local fixture.
-The text pilot takes the default remote data policy and sends no live
-Surface readings upstream.
+The pilot explicitly disables sending live Surface readings upstream.
 
 ## Optional Navidrome integration
 
