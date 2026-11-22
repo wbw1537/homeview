@@ -134,3 +134,10 @@ by disconnects and descriptor or setup errors `-71`. At recheck the device
 was absent from USB and ALSA, and HDMI was the only ALSA card. The existing
 kiosk account could read the HDMI capture descriptor. Stable USB enumeration
 is required before ReSpeaker capture or browser access can be verified.
+
+A later readback found ReSpeaker Lite on USB device 012. Three polls over
+eight seconds retained the same enumeration. ALSA exposed duplex
+`hw:CARD=Lite,DEV=0` with 16 kHz, stereo, signed 16-bit little-endian PCM
+for both directions. The existing `nodedeck-kiosk` account had read/write
+access to both PCM nodes. This was a metadata and permissions check.
+Actual capture levels, playback, and Chromium microphone access remain open.
