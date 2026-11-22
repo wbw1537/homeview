@@ -116,5 +116,21 @@ HomeView and its independent Agent now use that room in the scene prompts and
 labels. The NodeDeck drop-in binds the confirmed CO₂, PM2.5, temperature and
 humidity entities. Ten Surface tests, two Agent tests and five Chromium
 cases passed. The browser rendered all four fixture readings in Living room
-air and used the independent Agent for the living room preview. Live
-deployment awaits the dedicated Home Assistant service credential.
+air and used the independent Agent for the living room preview. The live NodeDeck deployment passed under CR-20261122-004.
+
+
+## Live living room deployment and USB audio check
+
+CR-20261122-004 deployed HomeView `4ad7245` and the independent fixture
+Agent `92f88b8` on NodeDeck. The dedicated local-only non-admin HA account
+passed TLS authentication from NodeDeck. HomeView published four fresh
+living-room values with Home Assistant as their source, kept its fan command
+simulated, and retained the existing Navidrome integration. The pinned
+Living room air scene and targeted living room Agent preview passed.
+
+After the operator attached a ReSpeaker Lite, NodeDeck's kernel recorded two
+short enumerations of Seeed USB ID `2886:0019` on bus path `7-1`, followed
+by disconnects and descriptor or setup errors `-71`. At recheck the device
+was absent from USB and ALSA, and HDMI was the only ALSA card. The existing
+kiosk account could read the HDMI capture descriptor. Stable USB enumeration
+is required before ReSpeaker capture or browser access can be verified.
