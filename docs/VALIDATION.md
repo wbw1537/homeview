@@ -139,5 +139,10 @@ A later readback found ReSpeaker Lite on USB device 012. Three polls over
 eight seconds retained the same enumeration. ALSA exposed duplex
 `hw:CARD=Lite,DEV=0` with 16 kHz, stereo, signed 16-bit little-endian PCM
 for both directions. The existing `nodedeck-kiosk` account had read/write
-access to both PCM nodes. This was a metadata and permissions check.
-Actual capture levels, playback, and Chromium microphone access remain open.
+access to both PCM nodes.
+
+On 2026-11-22, a three-second ALSA capture as `nodedeck-kiosk` returned
+48,000 stereo frames at 16 kHz. Both channels measured −30.9 dBFS RMS
+and −10.9 dBFS peak, with zero clipped samples. NodeDeck computed the
+levels in memory and returned only the metrics. Playback and Chromium
+microphone access remain open.
