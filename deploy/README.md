@@ -34,3 +34,12 @@ For rollback to the P1 release, restore the previous HomeView release link
 and remove the Agent drop-in before restarting HomeView. Then stop the fixture
 unit. Keep saved-scene data for recovery. Reload Chromium once after switching
 between protocol releases.
+
+## Optional Navidrome integration
+
+Copy [the Navidrome drop-in](homeview-navidrome.conf) to
+`/etc/systemd/system/homeview.service.d/navidrome.conf` after the selected
+account passes an authenticated read over TLS. Install its two root-owned,
+mode-0600 source credential files under `/etc/homeview`. Reload systemd and
+restart only HomeView. Verify playback status independently of the service
+readiness endpoint. Removing the drop-in disables the integration.

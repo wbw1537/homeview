@@ -25,9 +25,9 @@ export function navidrome(config: { url: string; username: string; password: str
   function request(endpoint: 'getNowPlaying' | 'getCoverArt', signal: AbortSignal, query = {}) {
     const salt = randomBytes(12).toString('hex');
     const token = createHash('md5').update(config.password + salt).digest('hex');
-    const search = new URLSearchParams({ u: config.username, t: token, s: salt, v: '1.16.1',
+    const body = new URLSearchParams({ u: config.username, t: token, s: salt, v: '1.16.1',
       c: 'HomeView', f: 'json', ...query });
-    return fetch(base + '/rest/' + endpoint + '.view?' + search, { signal, redirect: 'error' });
+    return fetch(base + '/rest/' + endpoint + '.view', { method: 'POST', body, signal, redirect: 'error' });
   }
   async function poll(signal: AbortSignal) {
     const response = await request('getNowPlaying', signal);
@@ -81,7 +81,8 @@ export function navidrome(config: { url: string; username: string; password: str
 
 export async function navidromeFromEnv(env: NodeJS.ProcessEnv) {
   const url = env.HOMEVIEW_NAVIDROME_URL;
-  const username = env.HOMEVIEW_NAVIDROME_USER;
+  const username = url ? await serviceCredential(env, 'HOMEVIEW_NAVIDROME_USER', 'homeview-navidrome-username')
+    : env.HOMEVIEW_NAVIDROME_USER;
   const password = url ? await serviceCredential(env, 'HOMEVIEW_NAVIDROME_PASSWORD', 'homeview-navidrome-password')
     : env.HOMEVIEW_NAVIDROME_PASSWORD;
   if (!url && !username && !password) return;

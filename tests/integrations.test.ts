@@ -30,15 +30,20 @@ test('Navidrome filters reports by account/player and proxies only an expiring o
   let age = 0;
   let artCalls = 0;
   const requests: string[] = [];
-  const mock = await stub((req, res) => {
+  const mock = await stub(async (req, res) => {
     const url = new URL(req.url!, 'http://127.0.0.1');
-    assert.equal(req.method, 'GET');
-    assert.equal(url.searchParams.get('u'), 'demo');
-    assert.equal(url.searchParams.get('t'), createHash('md5').update('fixture' + url.searchParams.get('s')).digest('hex'));
+    assert.equal(req.method, 'POST');
+    assert.equal(url.search, '');
+    assert.match(req.headers['content-type'] ?? '', /^application\/x-www-form-urlencoded/);
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const params = new URLSearchParams(raw);
+    assert.equal(params.get('u'), 'demo');
+    assert.equal(params.get('t'), createHash('md5').update('fixture' + params.get('s')).digest('hex'));
     requests.push(url.pathname);
     if (url.pathname === '/rest/getCoverArt.view') {
       artCalls++;
-      assert.equal(url.searchParams.get('id'), 'album-1');
+      assert.equal(params.get('id'), 'album-1');
       res.writeHead(200, { 'Content-Type': 'image/png' }).end('fixture');
       return;
     }
@@ -161,10 +166,11 @@ test('supports optional systemd credentials without changing local environment-b
   assert.equal(await navidromeFromEnv(env), undefined);
   assert.equal(await homeAssistantFromEnv(env), undefined);
   await writeFile(join(directory, 'homeview-navidrome-password'), ' fixture password \n', { mode: 0o600 });
+  await writeFile(join(directory, 'homeview-navidrome-username'), 'demo\n', { mode: 0o600 });
   await writeFile(join(directory, 'homeview-ha-token'), 'fixture-token\r\n', { mode: 0o600 });
   assert.equal(await serviceCredential(env, 'HOMEVIEW_NAVIDROME_PASSWORD', 'homeview-navidrome-password'), ' fixture password ');
   assert.equal(await serviceCredential({ ...env, HOMEVIEW_HA_TOKEN: 'fixture-env' }, 'HOMEVIEW_HA_TOKEN', 'homeview-ha-token'), 'fixture-env');
-  assert(await navidromeFromEnv({ ...env, HOMEVIEW_NAVIDROME_URL: 'https://example.invalid', HOMEVIEW_NAVIDROME_USER: 'example' }));
+  assert(await navidromeFromEnv({ ...env, HOMEVIEW_NAVIDROME_URL: 'https://example.invalid' }));
   assert(await homeAssistantFromEnv({ ...env, HOMEVIEW_HA_URL: 'https://example.invalid',
     HOMEVIEW_HA_SENSORS: '{"co2":"sensor.example_co2"}' }));
   await assert.rejects(homeAssistantFromEnv({ HOMEVIEW_HA_URL: 'https://example.invalid', HOMEVIEW_HA_SENSORS: '{"co2":"sensor.example_co2"}' }),
