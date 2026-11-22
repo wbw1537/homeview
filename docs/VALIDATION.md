@@ -183,4 +183,14 @@ loopback using its default public aliases. The gateway transcribed the
 public Mandarin clip in 0.54 s and synthesized a short fixed Mandarin
 sentence to MP3 in 4.06 s. All eleven unit and integration tests passed.
 These were development checks. NodeDeck still uses its existing fixture
-Agent, and Debian voice throughput has yet to be measured.
+Agent.
+
+CR-20261122-007 ran the offline Debian CPU benchmark using two cores.
+SenseVoice measured 9.84% character errors on twelve public Mandarin clips
+with warm P50/P95 1.056/1.592 s. Kokoro warm P50/P95 was 7.871/14.599 s for
+six synthetic clips. The temporary unit and its files were removed.
+
+CR-20261122-006 deployed the actual Pi process to Debian loopback at
+127.0.0.1:4180. DeepSeek chat and `speak`, same-session recall after the
+planned container restart, and separate-session isolation passed. A private
+cross-host route, production MCP and a deployed Voice Gateway remain open.
