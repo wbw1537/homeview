@@ -98,6 +98,17 @@ rejected the empty transcript and preserved text input. The tests used a
 public prerecorded clip and did not exercise a physical microphone, speaker,
 echo cancellation, or real-room latency.
 
+A Fedora follow-up used sherpa-onnx 1.12.39 and the upstream
+[VITS models](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html)
+with two CPU threads. AISHELL-3 produced 3.37 s of 8 kHz audio in 0.19 s
+of synthesis. MeloTTS zh/en produced 3.22 s of 44.1 kHz audio in 1.97 s.
+Both spoke the same fixed living-room air and temperature sentence.
+Faster-Whisper base mistranscribed the room in both clips and the
+temperature in the AISHELL-3 clip. A shorter MeloTTS sentence preserved
+the temperature but still missed the room. These single-clip offline
+checks excluded speaker acoustics and listener evaluation. Mandarin
+voice quality and end-to-end acceptance remain open.
+
 ## NodeDeck Navidrome rollout
 
 CR-20261122-003 deployed Surface commit
