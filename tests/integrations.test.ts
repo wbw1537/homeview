@@ -11,6 +11,7 @@ import { airAttention, mediaSelection } from '../apps/server/src/attention';
 import { homeAssistant, homeAssistantFromEnv } from '../apps/server/src/adapters/homeassistant';
 import { navidrome, navidromeFromEnv } from '../apps/server/src/adapters/navidrome';
 import { loadArtifacts } from '../apps/server/src/artifacts';
+import { agentFromEnv } from '../apps/server/src/agent';
 import { parseReadOnlyScene } from '../apps/server/src/live-xml';
 import { StateBus } from '../apps/server/src/state';
 import { serviceCredential } from '../apps/server/src/credentials';
@@ -25,6 +26,25 @@ async function stub(handler: RequestListener) {
   return { url: 'http://127.0.0.1:' + address.port, close: () => server.close() };
 }
 const signal = () => AbortSignal.timeout(3000);
+
+test('uses an HTTPS Agent route and a configured conversation independent of the Surface', async t => {
+  const token = 'example-only-internal-agent-token';
+  const fetch = t.mock.method(globalThis, 'fetch', async (input: URL, request: RequestInit) => {
+    assert.equal(input.href, 'https://agent.invalid/internal/personal/v1/turn');
+    assert.equal(request.redirect, 'error');
+    assert.equal(new Headers(request.headers).get('authorization'), 'Bearer ' + token);
+    const body = JSON.parse(String(request.body));
+    assert.equal(body.sessionId, 'local-owner');
+    return Response.json({ version: 1, text: 'Test answer.' });
+  });
+  const config = { HOMEVIEW_AGENT_TOKEN: token, HOMEVIEW_AGENT_SESSION_ID: 'local-owner' };
+  const agent = await agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'https://agent.invalid/internal/personal/' });
+  assert(agent);
+  await agent({ sessionId: 'desk-main', text: 'Hello', request: 'temporary', state: {} }, signal());
+  await agent({ sessionId: 'dev-preview', text: 'Follow up', request: 'temporary', state: {} }, signal());
+  assert.equal(fetch.mock.callCount(), 2);
+  await assert.rejects(agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'http://agent.invalid/' }), /HTTPS/);
+});
 
 test('Navidrome filters reports by account/player and proxies only an expiring observed cover', async t => {
   let age = 0;

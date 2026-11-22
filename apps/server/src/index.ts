@@ -47,7 +47,7 @@ async function main() {
     }),
   ]);
   const agent = await agentFromEnv(process.env).catch(() => {
-    console.warn('Agent integration unavailable. Check the loopback endpoint and service credential.');
+    console.warn('Agent integration unavailable. Check the endpoint, session ID and service credential.');
     return undefined;
   });
   const voice = agent && voiceFromEnv(process.env);

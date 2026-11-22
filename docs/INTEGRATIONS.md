@@ -25,6 +25,13 @@ The local Agent panel supports text and cancel. The Agent repo documents
 fixture mode and Pi model/MCP configuration. Turning the Agent off leaves
 the Surface Runtime and its data adapters available.
 
+For the planned separate Debian service, use a trusted private HTTPS base
+as `HOMEVIEW_AGENT_URL`. HomeView appends `/v1/turn`, preserving any path
+prefix. Remote HTTP is rejected. Keep the shared bearer in the server
+credential store. Optionally set `HOMEVIEW_AGENT_SESSION_ID` to the operator's
+stable conversation ID. The client still sends previews and temporary Scenes
+only to the requesting Surface.
+
 Set `HOMEVIEW_ARTIFACT_DIR` to an absolute directory dedicated to a single
 HomeView process to enable pinned previews. **Preview pinned scene** creates a
 temporary preview. **Save and pin** commits a read-only XML revision and
