@@ -1,6 +1,6 @@
 <Scene id="window_hint" label="Ventilation note" mode="temporary" tone="amber" backdrop="ambient:study">
   <Stack gap="sm">
-    <Text role="eyebrow">Mock event · Study</Text>
+    <Text role="eyebrow">Living room · Ventilation</Text>
     <Text role="title">Open the window?</Text>
     <Text role="body">Fresh outdoor air can help reduce indoor CO₂.</Text>
   </Stack>

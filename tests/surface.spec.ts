@@ -14,7 +14,7 @@ test('renders XML, changes fixtures, acknowledges mock input, and recovers from 
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 950, y: 500 }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 760, y: 505 }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect(page.getByRole('heading', { name: 'Study air' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Living room air' })).toBeVisible();
   await expect(page.getByText('612')).toBeVisible();
   await page.screenshot({ path: info.outputPath('air.png') });
   await page.getByRole('button', { name: 'Debug controls' }).click();
@@ -46,7 +46,7 @@ test('renders XML, changes fixtures, acknowledges mock input, and recovers from 
   await expect(page.locator('.text-clock')).toBeVisible();
   await page.getByRole('button', { name: 'Reconnect' }).click();
   await expect(page.getByText('Mock runtime')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Study air' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Living room air' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -81,10 +81,10 @@ test('uses a separate Agent process for voice, temporary scenes, saving and roll
   test.skip(!process.env.HOMEVIEW_AGENT_URL, 'Requires the separate fixture Agent and voice provider');
   await page.goto('/?surface=agent-browser');
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
-  await page.getByLabel('Ask Agent').fill('Show me the study air');
+  await page.getByLabel('Ask Agent').fill('Show me the living room air');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByText('Fixture answer. The card uses live Surface bindings.')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Air overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
   await page.getByRole('button', { name: 'Dismiss event' }).click();
   if (process.env.HOMEVIEW_VOICE_URL) {
     await page.getByRole('button', { name: 'Record', exact: true }).click();
@@ -92,21 +92,21 @@ test('uses a separate Agent process for voice, temporary scenes, saving and roll
     await expect.poll(() => page.evaluate(() => navigator.mediaDevices !== undefined)).toBe(true);
     await page.waitForTimeout(300);
     await page.getByRole('button', { name: 'Stop and send' }).click();
-    await expect(page.getByRole('heading', { name: 'Air overview' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
     await page.getByRole('button', { name: 'Play answer' }).click();
     await expect(page.getByRole('button', { name: 'Stop playback' })).toBeVisible();
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await page.getByRole('button', { name: 'Dismiss event' }).click();
   }
-  await page.getByLabel('Ask Agent').fill('Help me make a permanent study air scene');
+  await page.getByLabel('Ask Agent').fill('Help me make a permanent living room air scene');
   await page.getByRole('button', { name: 'Preview pinned scene' }).click();
   await expect(page.getByRole('button', { name: 'Save and pin' })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Scenes' }).getByRole('button', { name: 'Air overview' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Scenes' }).getByRole('button', { name: 'Living room air overview' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Save and pin' }).click();
   await expect(page.getByText('Scene saved and pinned.')).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Scenes' }).getByRole('button', { name: 'Air overview' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Scenes' }).getByRole('button', { name: 'Living room air overview' })).toHaveAttribute('aria-current', 'page');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Air overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await page.getByRole('button', { name: 'Roll back current scene' }).click();
   await expect(page.getByText('Scene rolled back.')).toBeVisible();
@@ -114,6 +114,14 @@ test('uses a separate Agent process for voice, temporary scenes, saving and roll
 });
 
 test('renders read-only provider data and a proxied cover through the production entry point', async ({ page }) => {
+  const livingRoomSensors = {
+    co2: 'sensor.fixture_co2', pm25: 'sensor.fixture_pm25',
+    temperature: 'sensor.fixture_temperature', humidity: 'sensor.fixture_humidity',
+  };
+  const readings: Record<string, string> = {
+    [livingRoomSensors.co2]: '778', [livingRoomSensors.pm25]: '9',
+    [livingRoomSensors.temperature]: '23.7', [livingRoomSensors.humidity]: '51',
+  };
   const provider = createServer((req, res) => {
     const path = new URL(req.url!, 'http://127.0.0.1').pathname;
     if (path === '/rest/getNowPlaying.view') {
@@ -125,8 +133,10 @@ test('renders read-only provider data and a proxied cover through the production
       const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
       return res.writeHead(200, { 'Content-Type': 'image/png' }).end(pixel);
     }
-    if (path === '/api/states/sensor.fixture_co2') {
-      return res.end(JSON.stringify({ entity_id: 'sensor.fixture_co2', state: '778', last_updated: new Date().toISOString() }));
+    const entityId = path.startsWith('/api/states/') ? path.slice('/api/states/'.length) : '';
+    const state = readings[entityId];
+    if (state && req.method === 'GET') {
+      return res.end(JSON.stringify({ entity_id: entityId, state, last_updated: new Date().toISOString() }));
     }
     res.writeHead(404).end();
   });
@@ -138,7 +148,7 @@ test('renders read-only provider data and a proxied cover through the production
   const runtime = spawn(process.execPath, ['dist/runtime.cjs'], { env: {
     ...process.env, HOMEVIEW_PORT: '4175',
     HOMEVIEW_NAVIDROME_URL: source, HOMEVIEW_NAVIDROME_USER: 'fixture', HOMEVIEW_NAVIDROME_PASSWORD: 'fixture',
-    HOMEVIEW_HA_URL: source, HOMEVIEW_HA_TOKEN: 'fixture', HOMEVIEW_HA_SENSORS: '{"co2":"sensor.fixture_co2"}',
+    HOMEVIEW_HA_URL: source, HOMEVIEW_HA_TOKEN: 'fixture', HOMEVIEW_HA_SENSORS: JSON.stringify(livingRoomSensors),
   } });
   try {
     await expect.poll(async () => (await fetch(origin + '/healthz').catch(() => undefined))?.status).toBe(200);
@@ -148,8 +158,11 @@ test('renders read-only provider data and a proxied cover through the production
     const image = page.getByRole('img', { name: 'Album cover' });
     await expect(image).toBeVisible();
     await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(1);
-    await page.getByRole('button', { name: 'Study air' }).click();
+    await page.getByRole('button', { name: 'Living room air' }).click();
     await expect(page.getByText('778')).toBeVisible();
+    await expect(page.getByText('9 µg/m³')).toBeVisible();
+    await expect(page.getByText('23.7')).toBeVisible();
+    await expect(page.getByText('51')).toBeVisible();
     await expect(page.getByText('Mock purifier fan')).toBeVisible();
   } finally {
     if (runtime.exitCode === null) {

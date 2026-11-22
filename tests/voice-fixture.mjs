@@ -22,7 +22,7 @@ createServer(async (request, response) => {
   if (request.method === 'GET' && request.url === '/healthz') return response.writeHead(204).end();
   if (request.method !== 'POST' || !bytes || bytes > 4_250_000) return response.writeHead(400).end();
   if (request.url === '/v1/audio/transcriptions') {
-    return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ text: '书房空气怎么样？' }));
+    return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ text: '客厅空气怎么样？' }));
   }
   if (request.url === '/v1/audio/speech') {
     return response.writeHead(200, { 'Content-Type': 'audio/wav' }).end(Buffer.concat([header, Buffer.alloc(samples * 2)]));

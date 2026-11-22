@@ -108,3 +108,13 @@ HomeView's live state showed `No playback reported`. The focused Chromium
 fixture verified title rendering and cover proxying. Live title and artwork
 still require a current report. The kiosk and independent fixture Agent
 remained active while HomeView restarted.
+
+## Living room scene
+
+The operator confirmed that the air sensor belongs to the living room.
+HomeView and its independent Agent now use that room in the scene prompts and
+labels. The NodeDeck drop-in binds the confirmed CO₂, PM2.5, temperature and
+humidity entities. Ten Surface tests, two Agent tests and five Chromium
+cases passed. The browser rendered all four fixture readings in Living room
+air and used the independent Agent for the living room preview. Live
+deployment awaits the dedicated Home Assistant service credential.

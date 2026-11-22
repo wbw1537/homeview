@@ -1,6 +1,6 @@
 # HomeView
 
-HomeView is a local desk Surface for a 1920×1080 Chromium kiosk. P1 includes an offline-capable clock, an XML-authored study-air demo, and a short-lived ventilation note. The study readings and fan controls are simulated.
+HomeView is a local desk Surface for a 1920×1080 Chromium kiosk. P1 includes an offline-capable clock, an XML-authored living room air scene, and a short-lived ventilation note. The default readings and fan controls are simulated.
 
 ## Run locally
 
@@ -14,7 +14,7 @@ npm start
 
 Open [HomeView](http://127.0.0.1:4173/?surface=dev-preview). Open a second tab with [desk-main](http://127.0.0.1:4173/?surface=desk-main) to test independent selection and presence. Both Surfaces see the same mock readings. Set `HOMEVIEW_PORT=4174` when you already use port 4173.
 
-Use the scene tabs or swipe horizontally. The sliders icon opens debug controls for fixtures, presence, temporary events, simulated delay, disconnect, and forced sequence gaps. In Study air, move the fan slider or use **Reset fan** to see a command receipt. Once the service worker has finished caching the first visit, the clock and local photograph continue to work across an offline reload.
+Use the scene tabs or swipe horizontally. The sliders icon opens debug controls for fixtures, presence, temporary events, simulated delay, disconnect, and forced sequence gaps. In Living room air, move the fan slider or use **Reset fan** to see a command receipt. Once the service worker has finished caching the first visit, the clock and local photograph continue to work across an offline reload.
 
 ```sh
 npm run check

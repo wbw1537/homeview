@@ -43,3 +43,14 @@ account passes an authenticated read over TLS. Install its two root-owned,
 mode-0600 source credential files under `/etc/homeview`. Reload systemd and
 restart only HomeView. Verify playback status independently of the service
 readiness endpoint. Removing the drop-in disables the integration.
+
+## Optional living room Home Assistant integration
+
+[The Home Assistant drop-in](homeview-ha.conf) maps the living room Air Quality
+Sensor's CO₂, PM2.5, temperature and humidity over the existing TLS route.
+Use a dedicated non-admin account credential as the root-owned mode-0600
+`/etc/homeview/ha-token`. The HomeView adapter uses only the four mapped GET
+state endpoints. Home Assistant account permissions are configured separately.
+After the credential and entity reads pass, install the drop-in at
+`/etc/systemd/system/homeview.service.d/home-assistant.conf`, reload systemd,
+and restart HomeView. Check all four reading sources and freshness.

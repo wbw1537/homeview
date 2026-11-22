@@ -145,7 +145,7 @@ test('voice adapter uses OpenAI-style multipart STT and bounded TTS response', a
       assert.match(request.headers['content-type']!, /multipart\/form-data/);
       assert.match(body, /input.webm/);
       assert.match(body, /fixture-opus/);
-      return response.end(JSON.stringify({ text: '书房空气怎么样？' }));
+      return response.end(JSON.stringify({ text: '客厅空气怎么样？' }));
     }
     const input = JSON.parse(body);
     assert.equal(input.input, '空气数据');
@@ -155,7 +155,7 @@ test('voice adapter uses OpenAI-style multipart STT and bounded TTS response', a
   const adapter = voiceFromEnv({ HOMEVIEW_VOICE_URL: server.url + '/v1', HOMEVIEW_VOICE_API_KEY: 'fixture',
     HOMEVIEW_STT_MODEL: 'demo-stt', HOMEVIEW_TTS_MODEL: 'demo-tts', HOMEVIEW_TTS_VOICE: 'demo-voice' });
   assert(adapter);
-  assert.equal((await adapter.transcribe(Buffer.from('fixture-opus'), 'audio/webm', signal())).text, '书房空气怎么样？');
+  assert.equal((await adapter.transcribe(Buffer.from('fixture-opus'), 'audio/webm', signal())).text, '客厅空气怎么样？');
   assert.equal((await adapter.speak('空气数据', signal())).type, 'audio/wav');
 });
 
