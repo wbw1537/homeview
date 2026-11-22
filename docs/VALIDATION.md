@@ -218,5 +218,18 @@ reply arrived in 462 ms. A targeted temporary Live XML card arrived in
 1,275 ms, rendered the local CO₂ binding, and left a second Surface untouched.
 Four HA signals and the Navidrome source stayed available, with the fan still
 simulated. Chromium dismissed the temporary card. The existing fixture
-process remains available for rollback. Production voice and MCP reads
-remain pending.
+process remains available for rollback.
+
+### Debian production MCP and Voice Gateway
+
+CR-20261122-009 verified one on-demand real Pi tool execution against
+Windmill. The scoped Navidrome probe returned HTTP 200 in 6 ms. HomeView
+continues reading its own provider bindings on NodeDeck.
+
+CR-20261122-010 started the standalone local Gateway on Debian and verified
+the two authenticated Personal Agent audio routes on Debian loopback.
+The public Mandarin recording took 987 ms to transcribe. Short synthesis
+took 5,962 ms and produced 2.138 s of 24 kHz WAV. An audio request during
+inference returned 429. With the Gateway stopped, speech returned 502 while
+the real text turn returned HTTP 200 in 799 ms. The restored Gateway was
+healthy. NodeDeck retains its text-only private route.
