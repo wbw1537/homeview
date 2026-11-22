@@ -50,7 +50,12 @@ async function main() {
     console.warn('Agent integration unavailable. Check the endpoint, session ID and service credential.');
     return undefined;
   });
-  const voice = agent && voiceFromEnv(process.env);
+  let voice: ReturnType<typeof voiceFromEnv>;
+  try {
+    voice = agent && voiceFromEnv(process.env);
+  } catch {
+    console.warn('Voice integration unavailable. Check the Voice Gateway endpoint.');
+  }
   const scenes = await loadScenes(join(__dirname, 'scenes'));
   const artifacts = await loadArtifacts(process.env.HOMEVIEW_ARTIFACT_DIR,
     new Set([...scenes.pinned.map(scene => scene.ast.id), scenes.windowScene.ast.id])).catch(() => {

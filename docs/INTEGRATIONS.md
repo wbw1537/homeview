@@ -42,10 +42,14 @@ scenes, while a fresh Surface begins at its default scene.
 
 ## Browser audio
 
-Set `HOMEVIEW_VOICE_URL` to an OpenAI-compatible API base such as a local
-Speaches service ending in `/v1`. Set `HOMEVIEW_STT_MODEL`, `HOMEVIEW_TTS_MODEL`,
-`HOMEVIEW_TTS_VOICE`, and optionally `HOMEVIEW_STT_LANGUAGE` and
-`HOMEVIEW_VOICE_API_KEY`. The Agent panel records at most 20 seconds in
+Set `HOMEVIEW_VOICE_URL` to the Voice Gateway base ending in `/v1`. Use
+HTTPS for a separate host or HTTP on `127.0.0.1` for development. Requests
+use the stable model aliases `homeview-stt` and `homeview-tts` and the
+`default` voice. The gateway selects the underlying engines and maps voice
+aliases. `HOMEVIEW_STT_MODEL`, `HOMEVIEW_TTS_MODEL`, `HOMEVIEW_TTS_VOICE`,
+and `HOMEVIEW_STT_LANGUAGE` may override the request fields for development
+providers or an alternate voice. `HOMEVIEW_VOICE_API_KEY` is the gateway
+bearer. The Agent panel records at most 20 seconds in
 Chromium, submits the transcript to the Agent, and offers Play answer and
 Stop playback. Text input stays available if the microphone or voice provider
 fails. The browser only calls the HomeView origin.

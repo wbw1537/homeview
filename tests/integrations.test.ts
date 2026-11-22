@@ -156,6 +156,7 @@ test('saves concurrent revisions atomically, restores after reopen, and rolls ba
 });
 
 test('voice adapter uses OpenAI-style multipart STT and bounded TTS response', async t => {
+  const modelFields: string[] = [];
   const server = await stub(async (request, response) => {
     assert.equal(request.method, 'POST');
     assert.equal(request.headers.authorization, 'Bearer fixture');
@@ -165,10 +166,12 @@ test('voice adapter uses OpenAI-style multipart STT and bounded TTS response', a
       assert.match(request.headers['content-type']!, /multipart\/form-data/);
       assert.match(body, /input.webm/);
       assert.match(body, /fixture-opus/);
+      modelFields.push(body.match(/name="model"\r\n\r\n([^\r]+)\r\n/)?.[1] ?? '');
       return response.end(JSON.stringify({ text: '客厅空气怎么样？' }));
     }
     const input = JSON.parse(body);
     assert.equal(input.input, '空气数据');
+    modelFields.push(input.model, input.voice);
     response.writeHead(200, { 'Content-Type': 'audio/wav' }).end('test-wav');
   });
   t.after(server.close);
@@ -177,6 +180,12 @@ test('voice adapter uses OpenAI-style multipart STT and bounded TTS response', a
   assert(adapter);
   assert.equal((await adapter.transcribe(Buffer.from('fixture-opus'), 'audio/webm', signal())).text, '客厅空气怎么样？');
   assert.equal((await adapter.speak('空气数据', signal())).type, 'audio/wav');
+  const gateway = voiceFromEnv({ HOMEVIEW_VOICE_URL: server.url + '/v1', HOMEVIEW_VOICE_API_KEY: 'fixture' });
+  assert(gateway);
+  await gateway.transcribe(Buffer.from('fixture-opus'), 'audio/webm', signal());
+  await gateway.speak('空气数据', signal());
+  assert.deepEqual(modelFields, ['demo-stt', 'demo-tts', 'demo-voice', 'homeview-stt', 'homeview-tts', 'default']);
+  assert.throws(() => voiceFromEnv({ HOMEVIEW_VOICE_URL: 'http://voice.invalid/v1' }), /HTTPS/);
 });
 
 test('supports optional systemd credentials without changing local environment-based setup', async t => {

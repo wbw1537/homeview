@@ -170,3 +170,17 @@ Audible output and acoustic echo cancellation remain open. USB capture and
 playback both returned to Stop. The temporary browser profile was removed,
 the existing kiosk and HomeView processes kept their PIDs, and the Surface
 health endpoint returned HTTP 200 before and after.
+
+## Personal Agent and Voice Gateway development checks
+
+The separate Pi Agent works as a headless chat service. Fedora verified the
+HomeView HTTPS adapter against a temporary TLS proxy and the local Agent
+fixture, including delegated conversation ID and strict Live XML validation.
+The live DeepSeek checks are recorded in the independent Agent repository.
+
+The HomeView voice adapter called the independent CPU Gateway over Fedora
+loopback using its default public aliases. The gateway transcribed the
+public Mandarin clip in 0.54 s and synthesized a short fixed Mandarin
+sentence to MP3 in 4.06 s. All eleven unit and integration tests passed.
+These were development checks. NodeDeck still uses its existing fixture
+Agent, and Debian voice throughput has yet to be measured.
