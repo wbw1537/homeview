@@ -155,5 +155,18 @@ access to both PCM nodes.
 On 2026-11-22, a three-second ALSA capture as `nodedeck-kiosk` returned
 48,000 stereo frames at 16 kHz. Both channels measured −30.9 dBFS RMS
 and −10.9 dBFS peak, with zero clipped samples. NodeDeck computed the
-levels in memory and returned only the metrics. Playback and Chromium
-microphone access remain open.
+levels in memory and returned only the metrics.
+
+CR-20261122-005 verified Chromium 156 on NodeDeck as the kiosk account,
+using a temporary browser profile and the HomeView loopback origin. The
+permission moved from prompt to granted only in that session. MediaRecorder
+captured 47,627 bytes of WebM/Opus during the three-second test. The ReSpeaker
+USB capture stream reported Running, and the audio stayed in memory.
+
+ALSA sent one second of 440 Hz, stereo 16 kHz PCM at −32 dBFS peak to
+`hw:CARD=Lite,DEV=0`. The ReSpeaker playback stream reported Running and
+`aplay` exited 0. The operator confirmed that no speaker was connected.
+Audible output and acoustic echo cancellation remain open. USB capture and
+playback both returned to Stop. The temporary browser profile was removed,
+the existing kiosk and HomeView processes kept their PIDs, and the Surface
+health endpoint returned HTTP 200 before and after.
