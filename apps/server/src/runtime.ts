@@ -15,7 +15,7 @@ import type { loadArtifacts } from './artifacts';
 import { parseReadOnlyScene } from './live-xml';
 
 type Scenes = Awaited<ReturnType<typeof loadScenes>>;
-type Surface = { activeSceneId: string; presence: Presence; temporary: SceneRecord | null;
+type Surface = { id: string; activeSceneId: string; presence: Presence; temporary: SceneRecord | null;
   turn?: { requestId: string; controller: AbortController; socket: WebSocket };
   preview?: { xml: string; requestId: string };
   manualUntil: number; mediaSelected: boolean; lastPresenceAt: number;
@@ -83,8 +83,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       lifecycle: { mode: 'temporary', expiresAt: Date.now() + temporaryTtl, dismissible: true } });
   }
   function surfaceForAlert() {
-    return [...surfaces.entries()].filter(([, surface]) => surface.sockets.size && surface.presence !== 'absent')
-      .sort(([, a], [, b]) => b.lastPresenceAt - a.lastPresenceAt)[0];
+    return [...surfaces.values()].filter(surface => surface.sockets.size && surface.presence !== 'absent')
+      .sort((a, b) => b.lastPresenceAt - a.lastPresenceAt)[0];
   }
   function updateMusic() {
     for (const group of surfaces.values()) {
@@ -96,13 +96,12 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   function inspectAir(values: Record<string, Reading>) {
     const now = Date.now();
     const co2 = values['air.co2'];
-    const target = surfaceForAlert();
+    const group = surfaceForAlert();
     if (!checkAirAttention(typeof co2?.value === 'number' && (co2.expiresAt ?? 0) > now ? co2.value : undefined, now)) return;
-    if (!target) return;
-    const [id, group] = target;
+    if (!group) return;
     if (group.manualUntil > now || group.temporary) {
       broadcast(group, { type: 'attention.pill', label: 'CO₂ is elevated', expiresAt: now + temporaryTtl });
-    } else windowNote(id, group);
+    } else windowNote(group.id, group);
   }
   function dismiss(group: Surface) {
     if (!group.temporary) return;
@@ -134,7 +133,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     }
   }
 
-  async function askAgent(ws: WebSocket, id: string, group: Surface,
+  async function askAgent(ws: WebSocket, id: string, sessionId: string, group: Surface,
     message: { requestId: string; text: string; request: 'temporary' | 'preview'; inputMode?: 'text' | 'speech' }) {
     const { requestId, text, request, inputMode = 'text' } = message;
     const agent = integrations.agent;
@@ -150,7 +149,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       const state = Object.fromEntries(Object.entries(bus.values).filter(([key]) => key !== 'media.cover'));
       const replyModes: ('text' | 'speech')[] = ['text'];
       if (inputMode === 'speech' && integrations.speaker) replyModes.push('speech');
-      const output = await agent({ sessionId: id, text, request, state,
+      const output = await agent({ sessionId, text, request, state,
         originSurfaceId: id, inputMode, replyModes }, signal);
       signal.throwIfAborted();
       if (output.scene) {
@@ -192,8 +191,9 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     }
   }
 
-  function accept(ws: WebSocket) {
+  function accept(ws: WebSocket, browserSession?: string) {
     let id: string | undefined;
+    let surfaceKey: string | undefined;
     let group: Surface | undefined;
     const helloDeadline = setTimeout(() => ws.close(1008, 'hello required'), 4000);
     alive.add(ws);
@@ -222,7 +222,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       if (message.type === 'surface.hello') {
         if (group) return ws.close(1008, 'duplicate hello');
         id = message.surfaceId;
-        group = surfaces.get(id);
+        surfaceKey = browserSession ? browserSession + '/' + id : id;
+        group = surfaces.get(surfaceKey);
         if (!group) {
           if (surfaces.size >= 32) {
             // Reclaim an idle preview before refusing a new Surface.
@@ -230,13 +231,13 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
             if (!idle) return ws.close(1013, 'surface capacity');
             surfaces.delete(idle[0]);
           }
-          group = { activeSceneId: scenes.pinned[0]!.ast.id, presence: 'ambient', temporary: null, sockets: new Set(),
+          group = { id, activeSceneId: scenes.pinned[0]!.ast.id, presence: 'ambient', temporary: null, sockets: new Set(),
             manualUntil: 0, mediaSelected: false, lastPresenceAt: Date.now() };
           if (musicFresh && scenes.pinned.some(scene => scene.ast.id === 'music')) {
             group.activeSceneId = 'music';
             group.mediaSelected = true;
           }
-          surfaces.set(id, group);
+          surfaces.set(surfaceKey, group);
         }
         clearTimeout(helloDeadline);
         group.sockets.add(ws);
@@ -246,7 +247,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
         snapshot(ws);
         return;
       }
-      if (!group || !id) return ws.close(1008, 'hello required');
+      if (!group || !id || !surfaceKey) return ws.close(1008, 'hello required');
       switch (message.type) {
         case 'state.resync':
           snapshot(ws);
@@ -287,7 +288,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
           send(ws, { type: 'state.patch', seq: bus.seq + 2, values: {} });
           break;
         case 'agent.input':
-          void askAgent(ws, id, group, message);
+          void askAgent(ws, id, browserSession ?? id, group, message);
           break;
         case 'agent.cancel':
           if (group.turn?.socket === ws && group.turn.requestId === message.requestId) group.turn.controller.abort();
@@ -306,7 +307,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
           break;
         case 'command.invoke': {
           const { requestId, command, payload } = message;
-          const key = id + '/' + requestId;
+          const key = surfaceKey + '/' + requestId;
           const previous = commandEvents.get(key);
           if (previous) {
             send(ws, { type: 'command.result', requestId, status: previous.status, error: previous.error });
@@ -375,8 +376,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       return request.headers.origin === origin
         && request.headers.cookie?.split(';').some(cookie => cookie.trim() === 'homeview_session=' + token);
     },
-    upgrade(request: IncomingMessage, socket: Parameters<typeof wss.handleUpgrade>[1], head: Buffer) {
-      wss.handleUpgrade(request, socket, head, accept);
+    upgrade(request: IncomingMessage, socket: Parameters<typeof wss.handleUpgrade>[1], head: Buffer, browserSession?: string) {
+      wss.handleUpgrade(request, socket, head, ws => accept(ws, browserSession));
     },
     recentCommands: () => [...commandEvents.values()],
     close() {

@@ -10,7 +10,9 @@ import { createRuntime } from '../apps/server/src/runtime';
 import { loadScenes } from '../apps/server/src/scene-registry';
 
 test('isolates surface scenes and delivers authenticated snapshot, sync, commands and targeted events', async t => {
-  const runtime = createRuntime(await loadScenes('examples/scenes'));
+  const runtime = createRuntime(await loadScenes('examples/scenes'), {
+    agent: async ({ sessionId }) => ({ version: 1, text: sessionId }),
+  });
   const server = createServer();
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -18,7 +20,9 @@ test('isolates surface scenes and delivers authenticated snapshot, sync, command
   assert(addr && typeof addr !== 'string');
   const origin = 'http://127.0.0.1:' + addr.port;
   server.on('upgrade', (req, socket, head) => {
-    if (runtime.authorize(req, origin)) runtime.upgrade(req, socket, head);
+    const browserSession = req.headers['x-test-browser-session'];
+    if (runtime.authorize(req, origin)) runtime.upgrade(req, socket, head,
+      typeof browserSession === 'string' ? browserSession : undefined);
     else socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
   });
   t.after(async () => { runtime.close(); await new Promise<void>(resolve => server.close(() => resolve())); });
@@ -28,8 +32,9 @@ test('isolates surface scenes and delivers authenticated snapshot, sync, command
     const [error] = await once(bad, 'error');
     assert.match(error.message, /403/);
   }
-  async function connect(id: string) {
-    const ws = new WebSocket(url, { headers: { origin, cookie: runtime.sessionCookie } });
+  async function connect(id: string, browserSession?: string) {
+    const ws = new WebSocket(url, { headers: { origin, cookie: runtime.sessionCookie,
+      ...(browserSession && { 'x-test-browser-session': browserSession }) } });
     const inbox: ServerMessage[] = [];
     ws.on('message', message => {
       inbox.push(serverMessage.parse(JSON.parse(message.toString())));
@@ -90,4 +95,22 @@ test('isolates surface scenes and delivers authenticated snapshot, sync, command
   assert.equal(welcome.activeSceneId, 'study');
   assert.equal(welcome.temporary, null);
   assert.equal((await reconnect.next('state.snapshot')).values['air.fan_speed']?.value, 60);
+
+  const first = await connect('shared-surface', 'browser-one');
+  const second = await connect('shared-surface', 'browser-two');
+  for (const browser of [first, second]) {
+    await browser.next('surface.welcome');
+    await browser.next('state.snapshot');
+  }
+  first.send({ type: 'debug.event' });
+  assert.deepEqual((await first.next('scene.upsert')).scene.targets, ['shared-surface']);
+  const peer = await connect('shared-surface', 'browser-two');
+  assert.equal((await peer.next('surface.welcome')).temporary, null);
+  assert.equal(second.inbox.length, 0);
+
+  for (const [browser, conversation] of [[first, 'browser-one'], [second, 'browser-two']] as const) {
+    browser.send({ type: 'agent.input', requestId: randomUUID(), request: 'temporary', text: 'Hello' });
+    assert.equal((await browser.next('agent.result')).status, 'thinking');
+    assert.equal((await browser.next('agent.result')).text, conversation);
+  }
 });

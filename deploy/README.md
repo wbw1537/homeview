@@ -93,3 +93,11 @@ the HA bearer. The browser authenticates as `homeview` using the preview
 password. WebSocket connections use WSS, exact Origin and the secure session
 cookie issued to authenticated clients. The application sends entered text
 to the Agent while leaving live Surface readings in the Runtime.
+
+For an explicitly open LAN demo, start the same HTTPS preview with
+`HOMEVIEW_LAN_PREVIEW_AUTH=none` and a new scene state directory. The
+browser opens the page directly without a password. The Runtime assigns
+a random signed routing cookie to each browser, using independent Agent
+conversations and temporary scenes. Saved scenes belong to the shared
+preview catalog. The authenticated preview's state and credentials should
+stay separate.

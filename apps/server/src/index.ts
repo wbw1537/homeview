@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
@@ -58,16 +58,31 @@ async function main() {
   const securePreview = process.env.HOMEVIEW_LAN_PREVIEW_TLS === '1';
   const credentialDir = process.env.CREDENTIALS_DIRECTORY;
   if (securePreview && (!previewIp || !credentialDir)) throw new Error('HTTPS preview requires a LAN IP and credentials');
+  const openPreview = process.env.HOMEVIEW_LAN_PREVIEW_AUTH === 'none';
+  if (openPreview && (!securePreview || process.env.HOMEVIEW_AGENT_SESSION_ID !== undefined)) {
+    throw new Error('Open preview requires HTTPS and a separate Agent session for each browser');
+  }
   const security = securePreview && credentialDir ? await Promise.all([
     readFile(join(credentialDir, 'homeview-preview-cert.pem')),
     readFile(join(credentialDir, 'homeview-preview-key.pem')),
-    readFile(join(credentialDir, 'homeview-preview-password'), 'utf8'),
+    openPreview ? undefined : readFile(join(credentialDir, 'homeview-preview-password'), 'utf8'),
   ]) : undefined;
   let browserAuthorization: Buffer | undefined;
-  if (security) {
+  if (security?.[2] !== undefined) {
     const password = security[2].trim();
     if (!/^[!-~]{24,128}$/.test(password)) throw new Error('Configure the dedicated preview password');
     browserAuthorization = digest('Basic ' + Buffer.from('homeview:' + password).toString('base64'));
+  }
+
+  // The cookie identifies an anonymous browser for routing only. It does not restrict LAN access.
+  const cookieKey = randomBytes(32);
+  const previewCookieName = 'homeview_preview_session';
+  const sign = (nonce: string) => createHmac('sha256', cookieKey).update(nonce).digest();
+  function browserNonce(request: IncomingMessage) {
+    const cookie = request.headers.cookie?.split(';').find(part => part.trim().startsWith(previewCookieName + '='));
+    const token = cookie?.trim().slice(previewCookieName.length + 1);
+    const parts = token?.match(/^([a-f0-9]{32})\.([a-f0-9]{64})$/);
+    if (parts && timingSafeEqual(sign(parts[1]!), Buffer.from(parts[2]!, 'hex'))) return parts[1];
   }
   const origin = (securePreview ? 'https://' : 'http://') + host;
   const socketOrigin = (securePreview ? 'wss://' : 'ws://') + host;
@@ -106,6 +121,9 @@ async function main() {
   });
   const runtime = createRuntime(scenes, { music, home, agent, artifacts, voice: Boolean(voice),
     speaker: Boolean(voice) && process.env.HOMEVIEW_AUDIO_OUTPUT === '1' });
+  const authorized = (request: IncomingMessage) => openPreview
+    ? request.headers.origin === origin && browserNonce(request) !== undefined
+    : runtime.authorize(request, origin);
   let voiceInFlight = 0;
   const handleRequest: RequestListener = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -122,7 +140,7 @@ async function main() {
     }
     const path = (req.url ?? '').split('?')[0];
     if (req.method === 'POST' && (path === '/api/voice/transcribe' || path === '/api/voice/speech')) {
-      if (!voice || !runtime.authorize(req, origin)) { res.writeHead(403).end(); return; }
+      if (!voice || !authorized(req)) { res.writeHead(403).end(); return; }
       if (voiceInFlight >= 2) { res.writeHead(429).end(); return; }
       voiceInFlight++;
       const controller = new AbortController();
@@ -157,7 +175,12 @@ async function main() {
       return;
     }
     if (path === '/api/session') {
-      res.writeHead(204, { 'Set-Cookie': runtime.sessionCookie + '; HttpOnly; SameSite=Strict; Path=/' + (securePreview ? '; Secure' : '') }).end();
+      let cookie = runtime.sessionCookie;
+      if (openPreview) {
+        const nonce = browserNonce(req) ?? randomBytes(16).toString('hex');
+        cookie = previewCookieName + '=' + nonce + '.' + sign(nonce).toString('hex');
+      }
+      res.writeHead(204, { 'Set-Cookie': cookie + '; HttpOnly; SameSite=Strict; Path=/' + (securePreview ? '; Secure' : '') }).end();
       return;
     }
     const cover = path?.match(/^\/api\/artwork\/([a-f0-9]{32})$/)?.[1];
@@ -190,11 +213,12 @@ async function main() {
     ? createTlsServer({ ...timeouts, cert: security[0], key: security[1], minVersion: 'TLSv1.2' }, handleRequest)
     : createServer(timeouts, handleRequest);
   server.on('upgrade', (request, socket, head) => {
-    if (request.url !== '/ws/surface' || request.headers.host !== host || !runtime.authorize(request, origin)) {
+    if (request.url !== '/ws/surface' || request.headers.host !== host || !authorized(request)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
-    runtime.upgrade(request, socket, head);
+    const nonce = openPreview ? browserNonce(request) : undefined;
+    runtime.upgrade(request, socket, head, nonce && ('homeview-fedora-lan-' + nonce));
   });
   if (previewClients) {
     const allowed = previewClients;
