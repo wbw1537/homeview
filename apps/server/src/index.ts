@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { BlockList, isIPv4 } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { createRuntime } from './runtime';
@@ -35,7 +36,21 @@ const mime: Record<string, string> = {
 async function main() {
   const port = Number(process.env.HOMEVIEW_PORT ?? 4173);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid HOMEVIEW_PORT');
-  const host = '127.0.0.1:' + port;
+  const previewIp = process.env.HOMEVIEW_LAN_PREVIEW_IP;
+  let previewClients: BlockList | undefined;
+  if (previewIp !== undefined) {
+    const privateAddresses = new BlockList();
+    privateAddresses.addSubnet('10.0.0.0', 8);
+    privateAddresses.addSubnet('172.16.0.0', 12);
+    privateAddresses.addSubnet('192.168.0.0', 16);
+    if (!isIPv4(previewIp) || !privateAddresses.check(previewIp)) {
+      throw new Error('HOMEVIEW_LAN_PREVIEW_IP must be a private IPv4 address');
+    }
+    previewClients = new BlockList();
+    previewClients.addSubnet(previewIp.split('.').slice(0, 3).join('.') + '.0', 24);
+  }
+  const address = previewIp ?? '127.0.0.1';
+  const host = address + ':' + port;
   const origin = 'http://' + host;
   const [music, home] = await Promise.all([
     navidromeFromEnv(process.env).catch(() => {
@@ -153,7 +168,13 @@ async function main() {
     }
     runtime.upgrade(request, socket, head);
   });
-  server.listen(port, '127.0.0.1', () => console.log('HomeView available at ' + origin));
+  if (previewClients) {
+    const allowed = previewClients;
+    server.on('connection', socket => {
+      if (!socket.remoteAddress || !allowed.check(socket.remoteAddress)) socket.destroy();
+    });
+  }
+  server.listen(port, address, () => console.log('HomeView available at ' + origin));
   process.once('SIGTERM', () => {
     runtime.close();
     server.close();

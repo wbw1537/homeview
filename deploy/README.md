@@ -65,3 +65,20 @@ state endpoints. Home Assistant account permissions are configured separately.
 After the credential and entity reads pass, install the drop-in at
 `/etc/systemd/system/homeview.service.d/home-assistant.conf`, reload systemd,
 and restart HomeView. Check all four reading sources and freshness.
+
+## Fedora LAN preview
+
+For an isolated development session, set `HOMEVIEW_LAN_PREVIEW_IP` to
+the host's private IPv4 address in a trusted /24 subnet. Open the numeric
+IP and configured `HOMEVIEW_PORT` from a client in that subnet. HTTP and
+WebSocket use the same origin. The default without the setting is loopback.
+
+Use mock state and a separate local fixture Agent with a disposable bearer.
+Place the built `dist/`, the Agent repo’s `fixture-agent.mjs`, and
+[the launcher](start-lan-preview.sh) together in a release directory.
+Pass the launcher the absolute Node path, private IPv4 address, and a
+dedicated absolute scene state directory. It uses port 4173, binds the
+fixture to loopback on 4187, and starts each process with a clean
+environment. Use an explicitly limited service lifetime. The plain HTTP preview supports text, scenes, and fixtures.
+Browser microphone capture and offline service workers require a secure
+context.
