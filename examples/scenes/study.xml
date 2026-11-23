@@ -1,21 +1,24 @@
-<Scene id="study" label="Living room air" mode="pinned" tone="cyan" backdrop="ambient:study">
-  <Split ratio="50:50">
+<Scene id="study" label="客厅空气" mode="pinned" tone="cyan" backdrop="ambient:study">
+  <Split ratio="40:60">
     <Stack gap="md">
-      <Text role="eyebrow">Microclimate</Text>
-      <Text role="title">Living room air</Text>
+      <Text role="title">客厅空气</Text>
+      <Metric value="$air.co2" unit="ppm" label="二氧化碳 CO₂" />
       <Text role="body" bind="$air.summary" />
-      <Metric value="$air.co2" unit="ppm" label="Carbon dioxide" />
       <Stack direction="row" gap="lg">
-        <Metric value="$air.temperature" unit="°C" label="Temperature" />
-        <Metric value="$air.humidity" unit="%" label="Humidity" />
+        <Metric value="$air.temperature" unit="°C" label="温度" />
+        <Metric value="$air.humidity" unit="%" label="相对湿度" />
+        <Metric value="$air.pm25" unit="µg/m³" label="PM₂.₅" />
       </Stack>
       <Text role="caption" bind="$air.updated_label" />
     </Stack>
-    <Stack variant="glass" gap="lg">
-      <Sparkline data="$air.co2_series" label="CO₂ over the last hour" />
-      <Metric value="$air.pm25" unit="µg/m³" label="Fine particles · PM₂.₅" />
-      <Slider value="$air.fan_speed" min="0" max="100" step="5" label="Mock purifier fan" onChange="cmd:air.set_fan_speed" />
-      <ActionRow><Button label="Reset fan" onPress="cmd:air.reset_fan" /></ActionRow>
+    <Stack gap="md">
+      <Stack variant="glass" gap="sm">
+        <Sparkline data="$air.co2_series" label="过去 1 小时 CO₂ 趋势" />
+      </Stack>
+      <Stack variant="glass" gap="md">
+        <Slider value="$air.fan_speed" min="0" max="100" step="5" label="净化器风速" onChange="cmd:air.set_fan_speed" />
+        <ActionRow><Button label="恢复默认" onPress="cmd:air.reset_fan" /></ActionRow>
+      </Stack>
     </Stack>
   </Split>
 </Scene>

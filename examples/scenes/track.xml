@@ -1,14 +1,14 @@
-<Scene id="music" label="Music" mode="pinned" tone="neutral" backdrop="ambient:study">
-  <Split ratio="60:40">
+<Scene id="music" label="正在播放" mode="pinned" tone="neutral" backdrop="ambient:study">
+  <Split ratio="40:60">
+    <Stack align="center">
+      <Artwork bind="$media.cover" alt="专辑封面" />
+    </Stack>
     <Stack gap="md">
-      <Text role="eyebrow">Music</Text>
+      <Text role="eyebrow">正在播放</Text>
       <Text role="title" bind="$media.title" maxLines="2" />
       <Text role="body" bind="$media.artist" />
       <Text role="caption" bind="$media.status" />
       <Text role="caption" bind="$media.reported_label" />
-    </Stack>
-    <Stack align="center">
-      <Artwork bind="$media.cover" alt="Album cover" />
     </Stack>
   </Split>
 </Scene>

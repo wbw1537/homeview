@@ -1,56 +1,188 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { fixture as fixtureSchema, type Presence } from '@homeview/protocol';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { artworkUrl, fixture as fixtureSchema, type Presence } from '@homeview/protocol';
 import AgentPanel from './AgentPanel.vue';
 import Primitive from './Primitive.vue';
 import { useSurface } from './connection';
 
 const { id, connected, airSource, pill, presence, active, scenes, temporary, readings, fixture, command, recovered,
   send, setOffline, setLatency, invoke, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent } = useSurface();
+
+const query = new URLSearchParams(location.search);
+const debugQuery = query.get('debug') === '1';
 const debug = ref(false);
 const agentPanel = ref(false);
+const voiceActive = ref(false);
 const forcedOffline = ref(false);
 const slow = ref(false);
+const theme = ref<'light' | 'night'>(
+  query.get('theme') === 'night' ? 'night'
+    : query.get('theme') === 'light' ? 'light'
+      : (localStorage.getItem('homeview-theme') === 'night' ? 'night' : 'light'),
+);
 const now = ref(Date.now());
+
 const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const dateFormat = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
-const clock = computed(() => ({ time: timeFormat.format(now.value), date: dateFormat.format(now.value) }));
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+const clock = computed(() => {
+  const parts = dateFormat.formatToParts(now.value);
+  const month = parts.find(p => p.type === 'month')?.value ?? '';
+  const day = parts.find(p => p.type === 'day')?.value ?? '';
+  const weekday = parts.find(p => p.type === 'weekday')?.value ?? '';
+  return {
+    time: timeFormat.format(now.value),
+    date: month && day && weekday ? `${month}月${day}日 · ${weekday}` : dateFormat.format(now.value),
+  };
+});
+
 const scene = computed(() => scenes.value.find(record => record.ast.id === active.value)?.ast);
-const overlay = computed(() => temporary.value?.lifecycle.mode === 'temporary'
-  && temporary.value.lifecycle.expiresAt > now.value ? temporary.value.ast : null);
+const overlayRecord = computed(() => temporary.value?.lifecycle.mode === 'temporary'
+  && temporary.value.lifecycle.expiresAt > now.value ? temporary.value : null);
+const overlay = computed(() => overlayRecord.value?.ast ?? null);
+const overlayTtlStart = ref(0);
+watch(overlayRecord, record => {
+  overlayTtlStart.value = record ? Date.now() : 0;
+});
+const overlayTtlPct = computed(() => {
+  const record = overlayRecord.value;
+  if (!record || record.lifecycle.mode !== 'temporary') return 0;
+  const total = Math.max(1000, record.lifecycle.expiresAt - overlayTtlStart.value);
+  const remain = Math.max(0, record.lifecycle.expiresAt - now.value);
+  return Math.max(0, Math.min(100, (remain / total) * 100));
+});
+
 const busy = computed(() => command.value?.status === 'pending' || command.value?.status === 'accepted');
 const nav = computed(() => scenes.value.length > 0 ? scenes.value.map(record => record.ast)
-  : [{ id: 'clock', label: 'Clock' }]);
+  : [{ id: 'clock', label: '时钟' }]);
+
 const commandLabel = computed(() => {
   switch (command.value?.status) {
-    case 'pending': return 'Sending mock command…';
-    case 'accepted': return 'Mock command accepted…';
-    case 'succeeded': return 'Mock fan updated';
+    case 'pending': return '正在调节风速…';
+    case 'accepted': return '已接收调节指令…';
+    case 'succeeded': return `已调至 ${readings.value['air.fan_speed']?.value ?? ''}%`;
     case 'failed': return command.value.error;
   }
 });
-let ticker: ReturnType<typeof setInterval>;
-function beginTick() {
-  now.value = Date.now();
-  clearInterval(ticker);
-  ticker = setInterval(() => { now.value = Date.now(); }, 1000);
+
+/* Live readings summary for Clock Ambient Companion Pane + Adaptive Tone + Top-Right Music Pill */
+function freshNumber(key: string) {
+  const r = readings.value[key];
+  if (!r || typeof r.value !== 'number') return;
+  if (r.expiresAt !== undefined && r.expiresAt <= now.value) return;
+  return r.value;
 }
-onMounted(beginTick);
+function freshString(key: string) {
+  const r = readings.value[key];
+  if (!r || typeof r.value !== 'string') return;
+  if (r.expiresAt !== undefined && r.expiresAt <= now.value) return;
+  return r.value;
+}
+
+const co2Value = computed(() => freshNumber('air.co2'));
+const tempValue = computed(() => freshNumber('air.temperature'));
+const humValue = computed(() => freshNumber('air.humidity'));
+const co2Elevated = computed(() => co2Value.value !== undefined && co2Value.value >= 1100);
+const hasAirCompanion = computed(() => connected.value && (co2Value.value !== undefined || tempValue.value !== undefined));
+
+const mediaTitle = computed(() => freshString('media.title'));
+const mediaArtist = computed(() => freshString('media.artist'));
+const mediaCover = computed(() => {
+  const raw = freshString('media.cover');
+  return raw ? artworkUrl.safeParse(raw).data : undefined;
+});
+const hasMediaCompanion = computed(() => connected.value && Boolean(mediaTitle.value));
+const showClockCompanion = computed(() => active.value === 'clock' && (hasAirCompanion.value || hasMediaCompanion.value));
+
+const topPill = computed(() => {
+  if (pill.value && pill.value.expiresAt > now.value) {
+    return { kind: 'attention' as const, text: pill.value.label };
+  }
+  if (hasMediaCompanion.value && active.value !== 'music' && active.value !== 'clock') {
+    const label = mediaArtist.value ? `${mediaArtist.value} · ${mediaTitle.value}` : mediaTitle.value!;
+    return { kind: 'music' as const, text: label, cover: mediaCover.value };
+  }
+  return null;
+});
+
+const effectiveTone = computed(() => {
+  if (active.value === 'study' && co2Elevated.value) return 'amber';
+  return scene.value?.tone ?? 'neutral';
+});
+
+/* Pre-blurred low-res 64x36 offscreen canvas for Music album backdrop wash (60fps software compositing!) */
+const washCanvas = ref<HTMLCanvasElement>();
+const washReady = ref(false);
+watch([mediaCover, () => active.value === 'music', theme], ([url, isMusic]) => {
+  if (!url || !isMusic) {
+    washReady.value = false;
+    return;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    const canvas = washCanvas.value;
+    if (!canvas) return;
+    canvas.width = 64;
+    canvas.height = 36;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.filter = theme.value === 'night' ? 'blur(5px) saturate(0.8) brightness(0.62)' : 'blur(6px) saturate(0.88) brightness(1.32)';
+    ctx.drawImage(img, -8, -8, 80, 52);
+    washReady.value = true;
+  };
+  img.onerror = () => { washReady.value = false; };
+  img.src = url;
+}, { immediate: true });
+
+/* Clock ticker */
+let ticker: ReturnType<typeof setInterval>;
+onMounted(() => {
+  now.value = Date.now();
+  ticker = setInterval(() => { now.value = Date.now(); }, 1000);
+});
 onUnmounted(() => clearInterval(ticker));
+
+/* Drag-following horizontal swipe + swipe-down overlay dismiss */
+const dragX = ref(0);
+const isDragging = ref(false);
 let pointer: { id: number; x: number; y: number } | undefined;
+
 function pointerDown(event: PointerEvent) {
-  if (!event.isPrimary || (event.target as HTMLElement).closest('button, input, select, label')) return;
+  if (!event.isPrimary || (event.target as HTMLElement).closest('button, input, select, textarea, label, [role="slider"], .drawer')) return;
   pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+}
+function pointerMove(event: PointerEvent) {
+  if (pointer?.id !== event.pointerId || overlay.value) return;
+  const dx = event.clientX - pointer.x;
+  const dy = event.clientY - pointer.y;
+  if (!isDragging.value && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
+    isDragging.value = true;
+  }
+  if (isDragging.value) {
+    dragX.value = Math.max(-180, Math.min(180, dx * 0.45));
+  }
 }
 function pointerUp(event: PointerEvent) {
   if (pointer?.id !== event.pointerId) return;
   const x = event.clientX - pointer.x;
   const y = event.clientY - pointer.y;
   pointer = undefined;
+  isDragging.value = false;
+  dragX.value = 0;
   if (overlay.value && y > 65 && y > Math.abs(x)) send({ type: 'surface.gesture', action: 'dismiss' });
-  else if (Math.abs(x) > 70 && Math.abs(x) > 1.4 * Math.abs(y)) {
+  else if (!overlay.value && Math.abs(x) > 70 && Math.abs(x) > 1.4 * Math.abs(y)) {
     send({ type: 'surface.gesture', action: x < 0 ? 'next' : 'prev' });
   }
+}
+function pointerCancel() {
+  pointer = undefined;
+  isDragging.value = false;
+  dragX.value = 0;
+}
+
+function toggleTheme() {
+  theme.value = theme.value === 'light' ? 'night' : 'light';
+  try { localStorage.setItem('homeview-theme', theme.value); } catch {}
 }
 function loadFixture(event: Event) {
   const parsed = fixtureSchema.safeParse((event.target as HTMLSelectElement).value);
@@ -67,80 +199,203 @@ function toggleDelay() {
   slow.value = !slow.value;
   setLatency(slow.value);
 }
+function selectScene(sceneId: string) {
+  if (connected.value || sceneId === 'clock') send({ type: 'scene.select', sceneId });
+}
 </script>
 
 <template>
-  <main class="surface" :class="[scene?.backdrop === 'ambient:study' ? 'study-backdrop' : 'lake-backdrop',
-    'presence-' + presence, 'tone-' + (scene?.tone ?? 'neutral')]" @pointerdown="pointerDown" @pointerup="pointerUp"
-    @pointercancel="pointer = undefined">
-    <header class="header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>HomeView</span></div>
-      <div class="header-right">
-        <div class="status" role="status"><i :class="{ online: connected }"></i>
-          {{ connected ? (airSource === 'mock' ? 'Mock runtime' : 'Home Assistant readings') : 'Offline · local clock' }}</div>
-        <button v-if="features.agent" type="button" class="scene-button" :aria-expanded="agentPanel"
-          @click="agentPanel = !agentPanel; debug = false">Agent</button>
-        <button class="icon-button debug-toggle" type="button" aria-label="Debug controls" :aria-expanded="debug"
-          @click="debug = !debug; agentPanel = false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.8"/><circle cx="15" cy="17" r="2.8"/></svg>
-        </button>
-      </div>
-    </header>
-    <section class="canvas" :class="{ 'clock-canvas': active === 'clock' }" :aria-label="scene?.label ?? 'Clock'">
-      <template v-if="scene">
-        <Primitive v-for="(node, index) in scene.children" :key="scene.id + '-' + index"
-          v-bind="{ node, readings, now, clock, busy: busy || !connected }" @command="invoke" />
-      </template>
-      <div v-else class="stack gap-sm direction-column">
-        <p class="text text-eyebrow">Ambient clock</p>
-        <p class="text text-clock">{{ clock.time }}</p>
-        <p class="text text-body">{{ clock.date }}</p>
-      </div>
-    </section>
-    <footer class="footer">
-      <nav aria-label="Scenes">
-        <button v-for="item in nav" :key="item.id" :aria-current="item.id === active ? 'page' : undefined"
-          :disabled="!connected && item.id !== 'clock'" @click="send({ type: 'scene.select', sceneId: item.id })">
-          <span class="nav-dot" aria-hidden="true"></span>{{ item.label }}
+  <main class="surface" :class="[
+    scene?.backdrop === 'ambient:study' ? 'study-backdrop' : 'lake-backdrop',
+    'theme-' + theme,
+    'presence-' + presence,
+    'tone-' + effectiveTone,
+    { 'is-dragging': isDragging, 'has-overlay': Boolean(overlay), 'has-voice': voiceActive, 'has-top-pill': Boolean(topPill) },
+  ]" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerCancel">
+
+    <div class="backdrop-base" aria-hidden="true"></div>
+    <canvas ref="washCanvas" class="album-wash-canvas" :class="{ visible: washReady }" aria-hidden="true"></canvas>
+    <div class="album-wash-veil" :class="{ visible: washReady }" aria-hidden="true"></div>
+    <div class="grain-layer" aria-hidden="true"></div>
+    <div class="presence-veil" aria-hidden="true"></div>
+
+    <!-- Discreet Top-Left Corner Triggers (quiet at rest, revealed on hover / ?debug=1 / near / drawer open) -->
+    <div class="corner-controls" :class="{ revealed: debugQuery || debug || agentPanel }">
+      <button v-if="features.agent" type="button" class="corner-btn" :aria-expanded="agentPanel"
+        @click="agentPanel = !agentPanel; debug = false">助手</button>
+      <button type="button" class="corner-btn" :aria-label="theme === 'light' ? '切换夜间模式' : '切换日间模式'"
+        @click="toggleTheme">{{ theme === 'light' ? '日间' : '夜间' }}</button>
+      <button type="button" class="corner-btn icon-only" aria-label="调试控制" :aria-expanded="debug"
+        @click="debug = !debug; agentPanel = false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.6"/><circle cx="15" cy="17" r="2.6"/></svg>
+      </button>
+    </div>
+
+    <div v-if="!connected" class="offline-chip" role="status">离线 · 本地时钟</div>
+
+    <!-- Underlying Full-Bleed Stage -->
+    <div class="stage-wrapper">
+      <!-- Top-Right Background Activity / Music Micro-Pill -->
+      <button v-if="topPill && connected" type="button" class="top-pill"
+        @click="topPill.kind === 'music' ? selectScene('music') : undefined">
+        <img v-if="topPill.kind === 'music' && topPill.cover" :src="topPill.cover" alt="" />
+        <span v-if="topPill.kind === 'music'" class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="pill-text">{{ topPill.text }}</span>
+      </button>
+
+      <section class="canvas" :aria-label="scene?.label ?? '时钟'"
+        :style="dragX ? { transform: `translateX(${dragX}px)` } : undefined">
+
+        <!-- Clock Scene: Pure Live XML left + Unified Liquid Glass Ambient Companion right -->
+        <div v-if="active === 'clock'" class="clock-stage" :class="{ 'has-companion': showClockCompanion }">
+          <div class="clock-primary">
+            <template v-if="scene">
+              <Primitive v-for="(node, index) in scene.children" :key="scene.id + '-' + index"
+                v-bind="{ node, readings, now, clock, busy: busy || !connected, commandReceipt: commandLabel }"
+                @command="invoke" />
+            </template>
+            <div v-else class="stack gap-sm direction-column">
+              <p class="text text-clock">{{ clock.time }}</p>
+              <p class="text text-body">{{ clock.date }}</p>
+            </div>
+          </div>
+
+          <aside v-if="showClockCompanion" class="clock-companion glass" aria-label="环境与媒体概览">
+            <button v-if="hasAirCompanion" type="button" class="companion-zone" @click="selectScene('study')">
+              <div class="companion-head">
+                <span class="companion-head-left">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+                  <span>客厅环境</span>
+                </span>
+                <span class="status-pill" :class="co2Elevated ? 'amber' : 'sage'">
+                  {{ co2Elevated ? 'CO₂ 偏高' : '空气清新' }}
+                </span>
+              </div>
+              <div class="companion-stats">
+                <div class="companion-stat">
+                  <span class="companion-stat-val">{{ co2Value ?? '—' }}<span>ppm</span></span>
+                  <span class="companion-stat-lbl">二氧化碳</span>
+                </div>
+                <div class="companion-stat">
+                  <span class="companion-stat-val">{{ tempValue ?? '—' }}<span>°C</span></span>
+                  <span class="companion-stat-lbl">温度</span>
+                </div>
+                <div class="companion-stat">
+                  <span class="companion-stat-val">{{ humValue ?? '—' }}<span>%</span></span>
+                  <span class="companion-stat-lbl">湿度</span>
+                </div>
+              </div>
+            </button>
+
+            <div v-if="hasAirCompanion && hasMediaCompanion" class="companion-divider"></div>
+
+            <button v-if="hasMediaCompanion" type="button" class="companion-zone" @click="selectScene('music')">
+              <div class="companion-music">
+                <img v-if="mediaCover" class="companion-cover" :src="mediaCover" alt="" />
+                <div v-else class="companion-cover companion-cover-empty" aria-hidden="true">♪</div>
+                <div class="companion-music-meta">
+                  <span class="companion-music-kicker">
+                    <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span>正在播放</span>
+                  </span>
+                  <span class="companion-music-title">{{ mediaTitle }}</span>
+                  <span v-if="mediaArtist" class="companion-music-artist">{{ mediaArtist }}</span>
+                </div>
+              </div>
+            </button>
+          </aside>
+        </div>
+
+        <!-- All Other Scenes: 100% Generic Live XML Primitive Renderer -->
+        <template v-else-if="scene">
+          <Primitive v-for="(node, index) in scene.children" :key="scene.id + '-' + index"
+            v-bind="{ node, readings, now, clock, busy: busy || !connected, commandReceipt: commandLabel }"
+            @command="invoke" />
+        </template>
+      </section>
+
+      <!-- Whisper-Thin Bottom Page Indicator Dots -->
+      <nav class="page-dots" aria-label="场景切换">
+        <button v-for="item in nav" :key="item.id" type="button" :aria-label="item.label"
+          :aria-current="item.id === active ? 'page' : undefined"
+          :disabled="!connected && item.id !== 'clock'" @click="selectScene(item.id)">
+          <span></span>
         </button>
       </nav>
-      <p v-if="pill && pill.expiresAt > now" class="status" role="status">{{ pill.label }}</p>
-      <p v-else-if="commandLabel" class="receipt" role="status">{{ commandLabel }}</p>
-      <div v-else class="surface-label">{{ id }}</div>
-    </footer>
-    <Transition>
-      <aside v-if="overlay" class="overlay glass" aria-label="Temporary event">
-        <button type="button" class="icon-button close" aria-label="Dismiss event"
-          @click="send({ type: 'surface.gesture', action: 'dismiss' })">×</button>
-        <Primitive v-for="(node, index) in overlay.children" :key="index"
-          v-bind="{ node, readings, now, clock, busy }" @command="invoke" />
+    </div>
+
+    <!-- Depth-Receding Liquid Glass Temporary / Preview Overlay -->
+    <Transition name="fade">
+      <div v-if="overlay" class="overlay-scrim" @click="send({ type: 'surface.gesture', action: 'dismiss' })"></div>
+    </Transition>
+    <Transition name="sheet">
+      <aside v-if="overlay" class="overlay-sheet" aria-label="临时卡片">
+        <div class="ttl-bar" :style="{ width: overlayTtlPct + '%' }"></div>
+        <div class="sheet-grabber" aria-hidden="true"></div>
+        <div class="sheet-top">
+          <span class="sheet-meta">
+            <span>{{ overlay.label }}</span>
+            <span style="opacity:0.4">·</span>
+            <span style="opacity:0.65">向下轻扫关闭</span>
+          </span>
+          <button type="button" class="sheet-close" aria-label="关闭卡片"
+            @click="send({ type: 'surface.gesture', action: 'dismiss' })">×</button>
+        </div>
+        <Primitive v-for="(node, index) in overlay.children" :key="overlay.id + '-' + index"
+          v-bind="{ node, readings, now, clock, busy, commandReceipt: commandLabel }" @command="invoke" />
+        <div v-if="agent?.preview" class="sheet-footer-actions">
+          <button type="button" class="scene-button primary" :disabled="!connected || agent.status === 'thinking'"
+            @click="savePreview">保存为常驻场景</button>
+          <button type="button" class="scene-button"
+            @click="send({ type: 'surface.gesture', action: 'dismiss' })">知道了</button>
+        </div>
       </aside>
     </Transition>
-    <AgentPanel v-if="agentPanel" :enabled="connected" :allow-preview="features.artifacts" :voice="features.voice"
+
+    <!-- Ambient Voice Layer + Collapsible Ask Drawer -->
+    <AgentPanel :open="agentPanel" :enabled="connected" :allow-preview="features.artifacts" :voice="features.voice"
       :busy="agent?.status === 'thinking'" :answer="agent?.text" :speech="agent?.speech"
       :preview="Boolean(agent?.preview && overlay)" :artifact-message="artifactMessage"
       :rollback="features.artifacts && scenes.some(record => record.ast.id === active && record.source === 'agent')"
-      @send="ask" @cancel="cancelAgent" @save="savePreview" @rollback="rollback" />
-    <aside v-if="debug" class="debug glass" aria-label="Debug controls">
-      <h2>Surface debug</h2>
-      <label>Fixture
-        <select :value="fixture" :disabled="!connected || airSource !== 'mock'" @change="loadFixture">
-          <option value="clear">Fresh air</option><option value="window_closed">Window closed</option>
-          <option value="stale">Stale readings</option><option value="unknown">Missing readings</option>
-        </select>
-      </label>
-      <label>Presence
-        <select :value="presence" :disabled="!connected" @change="choosePresence">
-          <option value="absent">Absent</option><option value="ambient">Ambient</option><option value="near">Near</option>
-        </select>
-      </label>
-      <div class="debug-actions">
-        <button type="button" :disabled="!connected" @click="send({ type: 'debug.event' })">Temporary event</button>
-        <button type="button" :disabled="!connected" @click="send({ type: 'debug.gap' })">Inject sequence gap</button>
-        <button type="button" :aria-pressed="slow" @click="toggleDelay">850 ms delay</button>
-        <button type="button" :aria-pressed="forcedOffline" @click="toggleOffline">{{ forcedOffline ? 'Reconnect' : 'Disconnect' }}</button>
-      </div>
-      <p role="status">Resyncs {{ recovered }}</p>
-    </aside>
+      @send="ask" @cancel="cancelAgent" @save="savePreview" @rollback="rollback"
+      @voice-active="voiceActive = $event" />
+
+    <!-- Collapsible Liquid Glass Debug Drawer -->
+    <Transition name="fade">
+      <aside v-if="debug" class="drawer" aria-label="调试控制">
+        <h2>表面调试</h2>
+        <div class="drawer-meta" role="status">
+          <span>{{ connected ? (airSource === 'mock' ? '模拟运行态' : '实时传感器') : '离线 · 本地时钟' }}</span>
+          <span>{{ id }}</span>
+        </div>
+        <label>数据场景
+          <select :value="fixture" :disabled="!connected || airSource !== 'mock'" @change="loadFixture">
+            <option value="clear">空气清新</option>
+            <option value="window_closed">CO₂ 偏高</option>
+            <option value="stale">数据已过期</option>
+            <option value="unknown">传感器缺失</option>
+          </select>
+        </label>
+        <label>存在状态
+          <select :value="presence" :disabled="!connected" @change="choosePresence">
+            <option value="absent">离开 (absent)</option>
+            <option value="ambient">余光 (ambient)</option>
+            <option value="near">近场 (near)</option>
+          </select>
+        </label>
+        <div class="drawer-grid">
+          <button type="button" class="drawer-btn" :disabled="!connected" @click="send({ type: 'debug.event' })">触发临时卡片</button>
+          <button type="button" class="drawer-btn" :disabled="!connected" @click="send({ type: 'debug.gap' })">注入序列缺口</button>
+          <button type="button" class="drawer-btn" :aria-pressed="slow" @click="toggleDelay">850 ms 延迟</button>
+          <button type="button" class="drawer-btn" :aria-pressed="forcedOffline" @click="toggleOffline">
+            {{ forcedOffline ? '重新连接' : '模拟断网' }}
+          </button>
+          <button type="button" class="drawer-btn" :aria-pressed="theme === 'night'" @click="toggleTheme">
+            {{ theme === 'night' ? '切回日间浅雾' : '切换夜间暗雾' }}
+          </button>
+        </div>
+        <p role="status">重同步次数 {{ recovered }}</p>
+      </aside>
+    </Transition>
   </main>
 </template>
