@@ -81,6 +81,9 @@ function freshString(key: string) {
 const co2Value = computed(() => freshNumber('air.co2'));
 const tempValue = computed(() => freshNumber('air.temperature'));
 const humValue = computed(() => freshNumber('air.humidity'));
+const co2Display = computed(() => co2Value.value !== undefined ? String(Math.round(co2Value.value)) : '—');
+const tempDisplay = computed(() => tempValue.value !== undefined ? tempValue.value.toFixed(1) : '—');
+const humDisplay = computed(() => humValue.value !== undefined ? String(Math.round(humValue.value)) : '—');
 const co2Elevated = computed(() => co2Value.value !== undefined && co2Value.value >= 1100);
 const hasAirCompanion = computed(() => connected.value && (co2Value.value !== undefined || tempValue.value !== undefined));
 
@@ -273,15 +276,15 @@ function selectScene(sceneId: string) {
               </div>
               <div class="companion-stats">
                 <div class="companion-stat">
-                  <span class="companion-stat-val">{{ co2Value ?? '—' }}<span>ppm</span></span>
+                  <span class="companion-stat-val">{{ co2Display }}<span>ppm</span></span>
                   <span class="companion-stat-lbl">二氧化碳</span>
                 </div>
                 <div class="companion-stat">
-                  <span class="companion-stat-val">{{ tempValue ?? '—' }}<span>°C</span></span>
+                  <span class="companion-stat-val">{{ tempDisplay }}<span>°C</span></span>
                   <span class="companion-stat-lbl">温度</span>
                 </div>
                 <div class="companion-stat">
-                  <span class="companion-stat-val">{{ humValue ?? '—' }}<span>%</span></span>
+                  <span class="companion-stat-val">{{ humDisplay }}<span>%</span></span>
                   <span class="companion-stat-lbl">湿度</span>
                 </div>
               </div>

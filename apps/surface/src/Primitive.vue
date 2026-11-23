@@ -44,6 +44,11 @@ const numeric = computed(() => {
   const value = v ? read(v)?.value : undefined;
   return typeof value === 'number' ? value : undefined;
 });
+const formattedMetric = computed(() => {
+  if (props.node.kind !== 'Metric' || numeric.value === undefined) return '—';
+  if (props.node.unit === '°C') return numeric.value.toFixed(1);
+  return String(Math.round(numeric.value));
+});
 const stale = computed(() => {
   const path = input.value;
   const reading = typeof path === 'string' ? read(path) : undefined;
@@ -222,7 +227,7 @@ function onSliderKey(event: KeyboardEvent) {
       <span class="metric-label">{{ node.label }}</span>
       <span v-if="co2Chip" class="status-pill" :class="co2Chip.cls">{{ co2Chip.label }}</span>
     </div>
-    <div class="metric-reading">{{ numeric ?? '—' }}<span>{{ node.unit }}</span></div>
+    <div class="metric-reading">{{ formattedMetric }}<span>{{ node.unit }}</span></div>
     <span v-if="stale" class="freshness">已过期</span>
     <span v-else-if="numeric === undefined" class="freshness">暂无数据</span>
   </div>
