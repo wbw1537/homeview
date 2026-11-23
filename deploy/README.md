@@ -82,3 +82,14 @@ fixture to loopback on 4187, and starts each process with a clean
 environment. Use an explicitly limited service lifetime. The plain HTTP preview supports text, scenes, and fixtures.
 Browser microphone capture and offline service workers require a secure
 context.
+
+For a LAN preview with live providers, the
+[Fedora launcher](start-fedora-live-preview.sh) uses the HTTPS mode and
+a dedicated Agent conversation. TLS mode requires a configured HA adapter,
+an Agent, and the systemd credential directory. The directory supplies
+`homeview-preview-cert.pem`, `homeview-preview-key.pem`,
+`homeview-preview-password`, the Agent's public CA, the Agent bearer and
+the HA bearer. The browser authenticates as `homeview` using the preview
+password. WebSocket connections use WSS, exact Origin and the secure session
+cookie issued to authenticated clients. The application sends entered text
+to the Agent while leaving live Surface readings in the Runtime.

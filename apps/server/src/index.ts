@@ -1,4 +1,6 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -11,7 +13,7 @@ import { loadArtifacts } from './artifacts';
 import { voiceFromEnv, allowedAudio } from './voice';
 import { serviceCredential } from './credentials';
 import { z } from 'zod';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, RequestListener } from 'node:http';
 
 async function readBody(req: IncomingMessage, max: number) {
   const length = Number(req.headers['content-length']);
@@ -25,6 +27,8 @@ async function readBody(req: IncomingMessage, max: number) {
   }
   return Buffer.concat(chunks);
 }
+
+const digest = (value: string) => createHash('sha256').update(value).digest();
 
 const speechInput = z.strictObject({ text: z.string().trim().min(1).max(500) });
 
@@ -51,7 +55,22 @@ async function main() {
   }
   const address = previewIp ?? '127.0.0.1';
   const host = address + ':' + port;
-  const origin = 'http://' + host;
+  const securePreview = process.env.HOMEVIEW_LAN_PREVIEW_TLS === '1';
+  const credentialDir = process.env.CREDENTIALS_DIRECTORY;
+  if (securePreview && (!previewIp || !credentialDir)) throw new Error('HTTPS preview requires a LAN IP and credentials');
+  const security = securePreview && credentialDir ? await Promise.all([
+    readFile(join(credentialDir, 'homeview-preview-cert.pem')),
+    readFile(join(credentialDir, 'homeview-preview-key.pem')),
+    readFile(join(credentialDir, 'homeview-preview-password'), 'utf8'),
+  ]) : undefined;
+  let browserAuthorization: Buffer | undefined;
+  if (security) {
+    const password = security[2].trim();
+    if (!/^[!-~]{24,128}$/.test(password)) throw new Error('Configure the dedicated preview password');
+    browserAuthorization = digest('Basic ' + Buffer.from('homeview:' + password).toString('base64'));
+  }
+  const origin = (securePreview ? 'https://' : 'http://') + host;
+  const socketOrigin = (securePreview ? 'wss://' : 'ws://') + host;
   const [music, home] = await Promise.all([
     navidromeFromEnv(process.env).catch(() => {
       console.warn('Navidrome integration unavailable. Check its endpoint and service credential.');
@@ -66,6 +85,7 @@ async function main() {
     console.warn('Agent integration unavailable. Check the endpoint, session ID and service credential.');
     return undefined;
   });
+  if (securePreview && (!home || !agent)) throw new Error('Configure Home Assistant and the Personal Agent for HTTPS preview');
   let voice: ReturnType<typeof voiceFromEnv>;
   try {
     if (agent && process.env.HOMEVIEW_VOICE_VIA_AGENT === '1') {
@@ -87,13 +107,17 @@ async function main() {
   const runtime = createRuntime(scenes, { music, home, agent, artifacts, voice: Boolean(voice),
     speaker: Boolean(voice) && process.env.HOMEVIEW_AUDIO_OUTPUT === '1' });
   let voiceInFlight = 0;
-  const server = createServer({ requestTimeout: 12000, headersTimeout: 5000 }, async (req, res) => {
+  const handleRequest: RequestListener = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self'; connect-src 'self' ws://" + host
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self'; connect-src 'self' " + socketOrigin
       + "; style-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
     if (req.headers.host !== host) {
       res.writeHead(421).end();
+      return;
+    }
+    if (browserAuthorization && !timingSafeEqual(browserAuthorization, digest(req.headers.authorization ?? ''))) {
+      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="HomeView preview"' }).end();
       return;
     }
     const path = (req.url ?? '').split('?')[0];
@@ -133,7 +157,7 @@ async function main() {
       return;
     }
     if (path === '/api/session') {
-      res.writeHead(204, { 'Set-Cookie': runtime.sessionCookie + '; HttpOnly; SameSite=Strict; Path=/' }).end();
+      res.writeHead(204, { 'Set-Cookie': runtime.sessionCookie + '; HttpOnly; SameSite=Strict; Path=/' + (securePreview ? '; Secure' : '') }).end();
       return;
     }
     const cover = path?.match(/^\/api\/artwork\/([a-f0-9]{32})$/)?.[1];
@@ -160,7 +184,11 @@ async function main() {
     } catch {
       res.writeHead(404).end();
     }
-  });
+  };
+  const timeouts = { requestTimeout: 12000, headersTimeout: 5000 };
+  const server = security
+    ? createTlsServer({ ...timeouts, cert: security[0], key: security[1], minVersion: 'TLSv1.2' }, handleRequest)
+    : createServer(timeouts, handleRequest);
   server.on('upgrade', (request, socket, head) => {
     if (request.url !== '/ws/surface' || request.headers.host !== host || !runtime.authorize(request, origin)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');

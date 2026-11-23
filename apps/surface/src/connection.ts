@@ -73,7 +73,8 @@ export function useSurface() {
       return;
     }
     if (epoch !== generation) return;
-    const socket = new WebSocket('ws://' + location.host + '/ws/surface');
+    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(scheme + '//' + location.host + '/ws/surface');
     ws = socket;
     seq = undefined;
     waiting = false;
