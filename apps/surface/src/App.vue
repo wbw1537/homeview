@@ -145,9 +145,25 @@ onMounted(() => {
 });
 onUnmounted(() => clearInterval(ticker));
 
-/* Drag-following horizontal swipe + swipe-down overlay dismiss */
+/* Direction-aware scene transition tracking */
+const slideDir = ref<'next' | 'prev'>('next');
+watch(active, (nextId, prevId) => {
+  if (!prevId || nextId === prevId) return;
+  const list = nav.value.map(item => item.id);
+  const fromIdx = list.indexOf(prevId);
+  const toIdx = list.indexOf(nextId);
+  if (fromIdx !== -1 && toIdx !== -1) {
+    if (fromIdx === list.length - 1 && toIdx === 0 && list.length > 2) slideDir.value = 'next';
+    else if (fromIdx === 0 && toIdx === list.length - 1 && list.length > 2) slideDir.value = 'prev';
+    else slideDir.value = toIdx >= fromIdx ? 'next' : 'prev';
+  }
+});
+
+/* Drag-following horizontal swipe + live vertical overlay swipe-down dismiss */
 const dragX = ref(0);
 const isDragging = ref(false);
+const overlayDragY = ref(0);
+const overlayDragging = ref(false);
 let pointer: { id: number; x: number; y: number } | undefined;
 
 function pointerDown(event: PointerEvent) {
@@ -155,14 +171,19 @@ function pointerDown(event: PointerEvent) {
   pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
 }
 function pointerMove(event: PointerEvent) {
-  if (pointer?.id !== event.pointerId || overlay.value) return;
+  if (pointer?.id !== event.pointerId) return;
   const dx = event.clientX - pointer.x;
   const dy = event.clientY - pointer.y;
+  if (overlay.value) {
+    if (!overlayDragging.value && dy > 10 && dy > Math.abs(dx)) overlayDragging.value = true;
+    if (overlayDragging.value) overlayDragY.value = Math.max(0, Math.min(260, dy * 0.72));
+    return;
+  }
   if (!isDragging.value && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
     isDragging.value = true;
   }
   if (isDragging.value) {
-    dragX.value = Math.max(-180, Math.min(180, dx * 0.45));
+    dragX.value = Math.max(-180, Math.min(180, dx * 0.48));
   }
 }
 function pointerUp(event: PointerEvent) {
@@ -172,8 +193,11 @@ function pointerUp(event: PointerEvent) {
   pointer = undefined;
   isDragging.value = false;
   dragX.value = 0;
+  overlayDragging.value = false;
+  overlayDragY.value = 0;
   if (overlay.value && y > 65 && y > Math.abs(x)) send({ type: 'surface.gesture', action: 'dismiss' });
   else if (!overlay.value && Math.abs(x) > 70 && Math.abs(x) > 1.4 * Math.abs(y)) {
+    slideDir.value = x < 0 ? 'next' : 'prev';
     send({ type: 'surface.gesture', action: x < 0 ? 'next' : 'prev' });
   }
 }
@@ -181,6 +205,8 @@ function pointerCancel() {
   pointer = undefined;
   isDragging.value = false;
   dragX.value = 0;
+  overlayDragging.value = false;
+  overlayDragY.value = 0;
 }
 
 function toggleTheme() {
@@ -216,7 +242,11 @@ function selectScene(sceneId: string) {
     { 'is-dragging': isDragging, 'has-overlay': Boolean(overlay), 'has-voice': voiceActive, 'has-top-pill': Boolean(topPill) },
   ]" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerCancel">
 
-    <div class="backdrop-base" aria-hidden="true"></div>
+    <div class="backdrop-stack" aria-hidden="true">
+      <div class="bg-layer bg-lake" :class="{ active: scene?.backdrop !== 'ambient:study' }"></div>
+      <div class="bg-layer bg-study" :class="{ active: scene?.backdrop === 'ambient:study' && effectiveTone !== 'amber' }"></div>
+      <div class="bg-layer bg-amber" :class="{ active: scene?.backdrop === 'ambient:study' && effectiveTone === 'amber' }"></div>
+    </div>
     <canvas ref="washCanvas" class="album-wash-canvas" :class="{ visible: washReady }" aria-hidden="true"></canvas>
     <div class="album-wash-veil" :class="{ visible: washReady }" aria-hidden="true"></div>
     <div class="grain-layer" aria-hidden="true"></div>
@@ -234,87 +264,95 @@ function selectScene(sceneId: string) {
       </button>
     </div>
 
-    <div v-if="!connected" class="offline-chip" role="status">离线 · 本地时钟</div>
+    <Transition name="pill">
+      <div v-if="!connected" class="offline-chip" role="status">离线 · 本地时钟</div>
+    </Transition>
 
     <!-- Underlying Full-Bleed Stage -->
     <div class="stage-wrapper">
       <!-- Top-Right Background Activity / Music Micro-Pill -->
-      <button v-if="topPill && connected" type="button" class="top-pill"
-        @click="topPill.kind === 'music' ? selectScene('music') : undefined">
-        <img v-if="topPill.kind === 'music' && topPill.cover" :src="topPill.cover" alt="" />
-        <span v-if="topPill.kind === 'music'" class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span class="pill-text">{{ topPill.text }}</span>
-      </button>
+      <Transition name="pill">
+        <button v-if="topPill && connected" type="button" class="top-pill"
+          @click="topPill.kind === 'music' ? selectScene('music') : undefined">
+          <img v-if="topPill.kind === 'music' && topPill.cover" :src="topPill.cover" alt="" />
+          <span v-if="topPill.kind === 'music'" class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="pill-text">{{ topPill.text }}</span>
+        </button>
+      </Transition>
 
       <section class="canvas" :aria-label="scene?.label ?? '时钟'"
-        :style="dragX ? { transform: `translateX(${dragX}px)` } : undefined">
+        :style="dragX ? { transform: `translate3d(${dragX}px, 0, 0) scale(${1 - Math.abs(dragX) / 2600})` } : undefined">
 
-        <!-- Clock Scene: Pure Live XML left + Unified Liquid Glass Ambient Companion right -->
-        <div v-if="active === 'clock'" class="clock-stage" :class="{ 'has-companion': showClockCompanion }">
-          <div class="clock-primary">
-            <template v-if="scene">
+        <Transition :name="'scene-' + slideDir">
+          <div :key="active" class="scene-layer">
+            <!-- Clock Scene: Pure Live XML left + Unified Liquid Glass Ambient Companion right -->
+            <div v-if="active === 'clock'" class="clock-stage" :class="{ 'has-companion': showClockCompanion }">
+              <div class="clock-primary">
+                <template v-if="scene">
+                  <Primitive v-for="(node, index) in scene.children" :key="scene.id + '-' + index"
+                    v-bind="{ node, readings, now, clock, busy: busy || !connected, commandReceipt: commandLabel }"
+                    @command="invoke" />
+                </template>
+                <div v-else class="stack gap-sm direction-column">
+                  <p class="text text-clock">{{ clock.time }}</p>
+                  <p class="text text-body">{{ clock.date }}</p>
+                </div>
+              </div>
+
+              <aside v-if="showClockCompanion" class="clock-companion glass" aria-label="环境与媒体概览">
+                <button v-if="hasAirCompanion" type="button" class="companion-zone" @click="selectScene('study')">
+                  <div class="companion-head">
+                    <span class="companion-head-left">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+                      <span>客厅环境</span>
+                    </span>
+                    <span class="status-pill" :class="co2Elevated ? 'amber' : 'sage'">
+                      {{ co2Elevated ? 'CO₂ 偏高' : '空气清新' }}
+                    </span>
+                  </div>
+                  <div class="companion-stats">
+                    <div class="companion-stat">
+                      <span class="companion-stat-val">{{ co2Display }}<span>ppm</span></span>
+                      <span class="companion-stat-lbl">二氧化碳</span>
+                    </div>
+                    <div class="companion-stat">
+                      <span class="companion-stat-val">{{ tempDisplay }}<span>°C</span></span>
+                      <span class="companion-stat-lbl">温度</span>
+                    </div>
+                    <div class="companion-stat">
+                      <span class="companion-stat-val">{{ humDisplay }}<span>%</span></span>
+                      <span class="companion-stat-lbl">湿度</span>
+                    </div>
+                  </div>
+                </button>
+
+                <div v-if="hasAirCompanion && hasMediaCompanion" class="companion-divider"></div>
+
+                <button v-if="hasMediaCompanion" type="button" class="companion-zone" @click="selectScene('music')">
+                  <div class="companion-music">
+                    <img v-if="mediaCover" class="companion-cover" :src="mediaCover" alt="" />
+                    <div v-else class="companion-cover companion-cover-empty" aria-hidden="true">♪</div>
+                    <div class="companion-music-meta">
+                      <span class="companion-music-kicker">
+                        <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+                        <span>正在播放</span>
+                      </span>
+                      <span class="companion-music-title">{{ mediaTitle }}</span>
+                      <span v-if="mediaArtist" class="companion-music-artist">{{ mediaArtist }}</span>
+                    </div>
+                  </div>
+                </button>
+              </aside>
+            </div>
+
+            <!-- All Other Scenes: 100% Generic Live XML Primitive Renderer -->
+            <template v-else-if="scene">
               <Primitive v-for="(node, index) in scene.children" :key="scene.id + '-' + index"
                 v-bind="{ node, readings, now, clock, busy: busy || !connected, commandReceipt: commandLabel }"
                 @command="invoke" />
             </template>
-            <div v-else class="stack gap-sm direction-column">
-              <p class="text text-clock">{{ clock.time }}</p>
-              <p class="text text-body">{{ clock.date }}</p>
-            </div>
           </div>
-
-          <aside v-if="showClockCompanion" class="clock-companion glass" aria-label="环境与媒体概览">
-            <button v-if="hasAirCompanion" type="button" class="companion-zone" @click="selectScene('study')">
-              <div class="companion-head">
-                <span class="companion-head-left">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
-                  <span>客厅环境</span>
-                </span>
-                <span class="status-pill" :class="co2Elevated ? 'amber' : 'sage'">
-                  {{ co2Elevated ? 'CO₂ 偏高' : '空气清新' }}
-                </span>
-              </div>
-              <div class="companion-stats">
-                <div class="companion-stat">
-                  <span class="companion-stat-val">{{ co2Display }}<span>ppm</span></span>
-                  <span class="companion-stat-lbl">二氧化碳</span>
-                </div>
-                <div class="companion-stat">
-                  <span class="companion-stat-val">{{ tempDisplay }}<span>°C</span></span>
-                  <span class="companion-stat-lbl">温度</span>
-                </div>
-                <div class="companion-stat">
-                  <span class="companion-stat-val">{{ humDisplay }}<span>%</span></span>
-                  <span class="companion-stat-lbl">湿度</span>
-                </div>
-              </div>
-            </button>
-
-            <div v-if="hasAirCompanion && hasMediaCompanion" class="companion-divider"></div>
-
-            <button v-if="hasMediaCompanion" type="button" class="companion-zone" @click="selectScene('music')">
-              <div class="companion-music">
-                <img v-if="mediaCover" class="companion-cover" :src="mediaCover" alt="" />
-                <div v-else class="companion-cover companion-cover-empty" aria-hidden="true">♪</div>
-                <div class="companion-music-meta">
-                  <span class="companion-music-kicker">
-                    <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span>正在播放</span>
-                  </span>
-                  <span class="companion-music-title">{{ mediaTitle }}</span>
-                  <span v-if="mediaArtist" class="companion-music-artist">{{ mediaArtist }}</span>
-                </div>
-              </div>
-            </button>
-          </aside>
-        </div>
-
-        <!-- All Other Scenes: 100% Generic Live XML Primitive Renderer -->
-        <template v-else-if="scene">
-          <Primitive v-for="(node, index) in scene.children" :key="scene.id + '-' + index"
-            v-bind="{ node, readings, now, clock, busy: busy || !connected, commandReceipt: commandLabel }"
-            @command="invoke" />
-        </template>
+        </Transition>
       </section>
 
       <!-- Whisper-Thin Bottom Page Indicator Dots -->
@@ -332,7 +370,9 @@ function selectScene(sceneId: string) {
       <div v-if="overlay" class="overlay-scrim" @click="send({ type: 'surface.gesture', action: 'dismiss' })"></div>
     </Transition>
     <Transition name="sheet">
-      <aside v-if="overlay" class="overlay-sheet" aria-label="临时卡片">
+      <aside v-if="overlay" class="overlay-sheet" :class="{ 'sheet-dragging': overlayDragging }"
+        :style="overlayDragY ? { transform: `translate3d(-50%, ${overlayDragY}px, 0)`, opacity: Math.max(0.35, 1 - overlayDragY / 260) } : undefined"
+        aria-label="临时卡片">
         <div class="ttl-bar" :style="{ width: overlayTtlPct + '%' }"></div>
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-top">
@@ -364,7 +404,7 @@ function selectScene(sceneId: string) {
       @voice-active="voiceActive = $event" />
 
     <!-- Collapsible Liquid Glass Debug Drawer -->
-    <Transition name="fade">
+    <Transition name="drawer">
       <aside v-if="debug" class="drawer" aria-label="调试控制">
         <h2>表面调试</h2>
         <div class="drawer-meta" role="status">

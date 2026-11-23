@@ -179,16 +179,26 @@
   --glass-blur: none;
 }
 
-/* Full-Bleed Low-Glare Atmospheric Backdrops */
-.backdrop-base {
+/* Layered Full-Bleed Low-Glare Atmospheric Backdrops (pure opacity crossfade — 60fps on software compositing!) */
+.backdrop-stack {
   position: absolute;
   inset: 0;
   z-index: -3;
-  transition: background 480ms ease;
+  pointer-events: none;
+}
+.bg-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 640ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+.bg-layer.active {
+  opacity: 1;
 }
 
-/* Clock / Default Mist-Porcelain Atmosphere */
-.lake-backdrop .backdrop-base {
+/* 1. Clock / Default Mist-Porcelain Atmosphere */
+.bg-lake {
   background:
     radial-gradient(ellipse 68% 68% at 12% 18%, rgba(140, 184, 236, 0.48) 0%, transparent 64%),
     radial-gradient(ellipse 64% 66% at 88% 82%, rgba(164, 188, 228, 0.44) 0%, transparent 64%),
@@ -196,34 +206,36 @@
     radial-gradient(ellipse 48% 52% at 24% 88%, rgba(182, 212, 232, 0.38) 0%, transparent 60%),
     linear-gradient(146deg, #dce5f1 0%, #d2dde9 52%, #cad6e5 100%);
 }
-.theme-night.lake-backdrop .backdrop-base {
+.theme-night .bg-lake {
   background:
     radial-gradient(ellipse 64% 66% at 14% 20%, rgba(54, 92, 144, 0.34) 0%, transparent 64%),
     radial-gradient(ellipse 60% 62% at 86% 82%, rgba(72, 92, 128, 0.26) 0%, transparent 64%),
     linear-gradient(148deg, #171e2b 0%, #121722 55%, #0e121a 100%);
 }
 
-/* Microclimate / General Mist Atmosphere */
-.study-backdrop .backdrop-base {
+/* 2. Microclimate Calm Mist Atmosphere */
+.bg-study {
   background:
     radial-gradient(ellipse 66% 66% at 14% 20%, rgba(132, 192, 218, 0.42) 0%, transparent 64%),
     radial-gradient(ellipse 62% 62% at 86% 80%, rgba(154, 204, 190, 0.38) 0%, transparent 64%),
     linear-gradient(148deg, #dae7ee 0%, #d0dfe8 55%, #c7d8e3 100%);
 }
-.study-backdrop.tone-amber .backdrop-base {
+.theme-night .bg-study {
+  background:
+    radial-gradient(ellipse 64% 64% at 16% 22%, rgba(74, 134, 154, 0.26) 0%, transparent 64%),
+    radial-gradient(ellipse 60% 60% at 84% 80%, rgba(62, 108, 104, 0.22) 0%, transparent 64%),
+    linear-gradient(148deg, #161d24 0%, #11161d 55%, #0e1218 100%);
+}
+
+/* 3. Elevated CO2 Warm Amber Mist Atmosphere */
+.bg-amber {
   background:
     radial-gradient(ellipse 66% 66% at 16% 24%, rgba(232, 178, 114, 0.44) 0%, transparent 62%),
     radial-gradient(ellipse 62% 64% at 86% 80%, rgba(158, 184, 222, 0.38) 0%, transparent 64%),
     radial-gradient(ellipse 50% 48% at 72% 16%, rgba(248, 245, 240, 0.56) 0%, transparent 60%),
     linear-gradient(148deg, #e7dfd4 0%, #dcdde5 54%, #cfd8e5 100%);
 }
-.theme-night.study-backdrop .backdrop-base {
-  background:
-    radial-gradient(ellipse 64% 64% at 16% 22%, rgba(74, 134, 154, 0.26) 0%, transparent 64%),
-    radial-gradient(ellipse 60% 60% at 84% 80%, rgba(62, 108, 104, 0.22) 0%, transparent 64%),
-    linear-gradient(148deg, #161d24 0%, #11161d 55%, #0e1218 100%);
-}
-.theme-night.study-backdrop.tone-amber .backdrop-base {
+.theme-night .bg-amber {
   background:
     radial-gradient(ellipse 66% 64% at 18% 24%, rgba(204, 144, 72, 0.24) 0%, transparent 64%),
     radial-gradient(ellipse 60% 60% at 84% 80%, rgba(76, 94, 128, 0.20) 0%, transparent 64%),

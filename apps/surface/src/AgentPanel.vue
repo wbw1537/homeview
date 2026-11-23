@@ -174,7 +174,7 @@ onBeforeUnmount(() => { alive = false; stopVoice(); });
   </Transition>
 
   <!-- Collapsible Liquid Glass Ask Drawer -->
-  <Transition name="fade">
+  <Transition name="drawer">
     <aside v-if="open" class="drawer" aria-label="助手面板">
       <h2>助手</h2>
       <form @submit.prevent="submit('temporary')">

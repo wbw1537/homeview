@@ -54,6 +54,22 @@ const stale = computed(() => {
   const reading = typeof path === 'string' ? read(path) : undefined;
   return reading?.expiresAt !== undefined && reading.expiresAt <= props.now;
 });
+const metricTick = ref(false);
+let metricTimer: ReturnType<typeof setTimeout> | undefined;
+watch(formattedMetric, (next, prev) => {
+  if (prev === undefined || next === prev || next === '—') return;
+  metricTick.value = false;
+  clearTimeout(metricTimer);
+  metricTimer = setTimeout(() => { metricTick.value = true; }, 16);
+});
+const clockTick = ref(false);
+let clockTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => props.node.kind === 'Text' && props.node.bind === '$clock.time' ? props.clock.time : undefined, (next, prev) => {
+  if (!prev || next === prev) return;
+  clockTick.value = false;
+  clearTimeout(clockTimer);
+  clockTimer = setTimeout(() => { clockTick.value = true; }, 16);
+});
 const co2Chip = computed(() => {
   if (props.node.kind !== 'Metric' || props.node.unit !== 'ppm' || stale.value || numeric.value === undefined) return;
   return numeric.value >= 1100
@@ -218,7 +234,7 @@ function onSliderKey(event: KeyboardEvent) {
   </template>
 
   <component v-else-if="node.kind === 'Text'" :is="node.role === 'title' ? 'h1' : 'p'"
-    :class="['text', 'text-' + node.role, 'lines-' + node.maxLines]">
+    :class="['text', 'text-' + node.role, 'lines-' + node.maxLines, { 'value-tick': clockTick }]">
     {{ text }}<small v-if="textStale" class="freshness"> · 已过期</small>
   </component>
 
@@ -227,7 +243,7 @@ function onSliderKey(event: KeyboardEvent) {
       <span class="metric-label">{{ node.label }}</span>
       <span v-if="co2Chip" class="status-pill" :class="co2Chip.cls">{{ co2Chip.label }}</span>
     </div>
-    <div class="metric-reading">{{ formattedMetric }}<span>{{ node.unit }}</span></div>
+    <div class="metric-reading" :class="{ 'value-tick': metricTick }">{{ formattedMetric }}<span>{{ node.unit }}</span></div>
     <span v-if="stale" class="freshness">已过期</span>
     <span v-else-if="numeric === undefined" class="freshness">暂无数据</span>
   </div>
@@ -250,8 +266,8 @@ function onSliderKey(event: KeyboardEvent) {
         <line x1="0" y1="32" x2="510" y2="32" class="spark-grid" />
         <line x1="0" y1="86" x2="510" y2="86" class="spark-grid" />
         <line x1="0" y1="138" x2="510" y2="138" class="spark-base" />
-        <path :d="spark.area" :fill="'url(#' + gradId + ')'" />
-        <path :d="spark.line" class="spark-path" />
+        <path :d="spark.area" :fill="'url(#' + gradId + ')'" class="spark-area" />
+        <path :d="spark.line" class="spark-path" pathLength="100" />
         <circle :cx="spark.lastX" :cy="spark.lastY" r="6" class="spark-dot" />
       </svg>
     </template>
@@ -271,7 +287,9 @@ function onSliderKey(event: KeyboardEvent) {
       @pointercancel="dragging = false" @keydown="onSliderKey">
       <div class="slider-fill" :style="{ width: sliderPct + '%' }"></div>
     </div>
-    <span v-if="commandReceipt" class="slider-caption" role="status">{{ commandReceipt }}</span>
+    <Transition name="fade">
+      <span v-if="commandReceipt" class="slider-caption" role="status">{{ commandReceipt }}</span>
+    </Transition>
   </div>
 
   <div v-else-if="node.kind === 'Progress' || node.kind === 'Scrubber'" class="read-only">
