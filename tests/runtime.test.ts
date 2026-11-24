@@ -275,3 +275,42 @@ test('resumes proactive events after 404 and disconnect, validates scenes and st
     await eventStreamClosed;
     assert.equal(connections, 3);
   });
+
+  test('hands-free wake state and server-initiated voice utterances stream to the active surface', async t => {
+    const seen: Record<string, unknown>[] = [];
+    const agent = await startAgentFixture(t, async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      seen.push(body);
+      res.writeHead(200, streamHeaders);
+      res.end(frame('text_delta', { delta: '客厅温度24度。' })
+        + frame('audio_chunk', { seq: 0, mime: 'audio/wav', data: 'AA==' })
+        + frame('done', { version: 1, text: '客厅温度24度。' }));
+    }, { HOMEVIEW_AGENT_EVENTS: '0', HOMEVIEW_VOICE_VIA_AGENT: '1' });
+    const runtime = createRuntime(await loadScenes('examples/scenes'), { agent, voice: true, speaker: true });
+    const { connect } = await startRuntime(t, runtime);
+    const surface = await connect('desk-main');
+    await surface.next('surface.welcome');
+    await surface.next('state.snapshot');
+
+    assert.equal(runtime.notifyVoiceState('listening', { keyword: '哈基米' }), true);
+    assert.deepEqual(await surface.next('voice.state'), { type: 'voice.state', state: 'listening', keyword: '哈基米' });
+    assert.equal(runtime.notifyVoiceState('transcribing'), true);
+    assert.deepEqual(await surface.next('voice.state'), { type: 'voice.state', state: 'transcribing' });
+
+    const submitted = runtime.submitVoiceUtterance('客厅现在几度');
+    assert.equal(submitted.ok, true);
+    const idleState = await surface.next('voice.state');
+    assert.equal(idleState.state, 'idle');
+    assert.equal(idleState.transcript, '客厅现在几度');
+    assert.equal(idleState.requestId, submitted.requestId);
+    assert.equal((await surface.next('agent.result')).status, 'thinking');
+    assert.equal((await surface.next('agent.delta')).delta, '客厅温度24度。');
+    assert.equal((await surface.next('agent.audio')).seq, 0);
+    const done = await surface.next('agent.result');
+    assert.equal(done.status, 'succeeded');
+    assert.equal(done.text, '客厅温度24度。');
+    assert.equal(seen[0]?.inputMode, 'speech');
+    assert.deepEqual(seen[0]?.replyModes, ['text', 'speech']);
+  });

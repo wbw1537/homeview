@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { ServerMessage } from '@homeview/protocol';
 import { audioBlob, createAudioPlayer } from './audio-player';
-import type { AgentAudioChunk, AgentNotification } from './connection';
+import type { AgentAudioChunk, AgentNotification, VoiceState } from './connection';
 
 const props = defineProps<{
   open: boolean;
@@ -19,6 +19,7 @@ const props = defineProps<{
   rollback: boolean;
   artifactMessage?: string;
   notification?: AgentNotification;
+  wakeState?: VoiceState;
   onAudio: (listener: (chunk: AgentAudioChunk) => void) => () => void;
 }>();
 const emit = defineEmits<{
@@ -38,7 +39,14 @@ const notificationAudioText = ref('');
 const pendingSpeech = ref(false);
 const busy = computed(() => props.status === 'thinking');
 const speaking = computed(() => playing.value || pendingSpeech.value);
-const showCapsule = computed(() => busy.value || speaking.value || captureStatus.value !== 'idle');
+const effectiveCapture = computed<'idle' | 'starting' | 'recording' | 'transcribing'>(() => {
+  if (captureStatus.value !== 'idle') return captureStatus.value;
+  const wake = props.wakeState?.state ?? 'idle';
+  if (wake === 'listening') return 'recording';
+  if (wake === 'transcribing') return 'transcribing';
+  return 'idle';
+});
+const showCapsule = computed(() => busy.value || speaking.value || effectiveCapture.value !== 'idle');
 const turnLabel = computed(() => {
   if (props.phase === 'queued') return '正在排队…';
   if (props.phase === 'tool_start') return props.toolName ? `正在使用工具… ${props.toolName}` : '正在使用工具…';
@@ -158,7 +166,7 @@ async function triggerRecord() {
 defineExpose({ triggerRecord });
 
 function playNotification(notification: AgentNotification) {
-  if (!notification.audio || !props.enabled || busy.value || speaking.value || captureStatus.value !== 'idle') return;
+  if (!notification.audio || !props.enabled || busy.value || speaking.value || effectiveCapture.value !== 'idle') return;
   const key = 'notification:' + notification.id;
   try {
     player.enqueue(key, 0, audioBlob(notification.audio));
@@ -193,7 +201,7 @@ async function speak() {
 }
 
 const unsubscribeAudio = props.onAudio(chunk => {
-  if (!props.enabled || chunk.requestId === mutedTurn || captureStatus.value !== 'idle') return;
+  if (!props.enabled || chunk.requestId === mutedTurn || effectiveCapture.value !== 'idle') return;
   try {
     player.enqueue(chunk.requestId, chunk.seq, audioBlob(chunk));
   } catch {
@@ -204,6 +212,19 @@ watch(() => props.requestId, () => { player.stop(); mutedTurn = undefined; });
 watch(() => props.status, status => {
   if (status === 'succeeded' && props.requestId) player.finish(props.requestId);
   if (status === 'failed' || status === 'cancelled') player.stop();
+});
+watch(() => props.wakeState, wake => {
+  if (!wake) return;
+  if (wake.state === 'listening') {
+    player.stop();
+    mutedTurn = props.requestId;
+    notificationAudioText.value = '';
+    voiceError.value = '';
+    if (wake.keyword) lastPrompt.value = wake.keyword;
+  } else if (wake.transcript) {
+    lastPrompt.value = wake.transcript;
+    voiceError.value = '';
+  }
 });
 watch(() => props.notification, notification => { if (notification) playNotification(notification); });
 watch(() => props.enabled, enabled => { if (!enabled) stopVoice(); });
@@ -224,14 +245,14 @@ onBeforeUnmount(() => { unsubscribeAudio(); stopVoice(); player.close(); });
       <div class="voice-text-col">
         <div v-if="lastPrompt" class="voice-transcript">“{{ lastPrompt }}”</div>
         <div class="voice-reply">
-          <template v-if="captureStatus === 'starting'">正在开启麦克风…</template>
-          <template v-else-if="captureStatus === 'recording'">正在聆听你的指令…</template>
-          <template v-else-if="captureStatus === 'transcribing'">正在识别语音…</template>
+          <template v-if="effectiveCapture === 'starting'">正在开启麦克风…</template>
+          <template v-else-if="effectiveCapture === 'recording'">正在聆听你的指令…</template>
+          <template v-else-if="effectiveCapture === 'transcribing'">正在识别语音…</template>
           <template v-else-if="busy">{{ answer || turnLabel }}</template>
           <template v-else-if="notificationAudioText">{{ notificationAudioText }}</template>
           <template v-else>{{ answer || speech || '正在播报回复…' }}</template>
         </div>
-        <div v-if="busy && answer && captureStatus === 'idle'" class="voice-transcript">{{ turnLabel }}</div>
+        <div v-if="busy && answer && effectiveCapture === 'idle'" class="voice-transcript">{{ turnLabel }}</div>
       </div>
       <button type="button" class="voice-phase-btn" :aria-label="actionLabel === '停止播报' ? '停止语音播报' : undefined"
         @click="onCapsuleAction">

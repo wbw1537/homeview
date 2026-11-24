@@ -129,6 +129,7 @@ export function createAudioPlayer(onActive: (active: boolean) => void, onError: 
   return {
     unlock,
     enqueue(key: string, seq: number, blob: Blob) {
+      unlock();
       if (playback?.key !== key) {
         stop();
         playback = { key, next: 0, complete: false, pumping: false, scheduledUntil: 0,

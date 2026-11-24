@@ -5,6 +5,7 @@ import type { ClientMessage, Fixture, Presence, Reading, SceneRecord, ServerMess
 type TurnStatus = Extract<ServerMessage, { type: 'agent.status' }>;
 export type AgentAudioChunk = Extract<ServerMessage, { type: 'agent.audio' }>;
 export type AgentNotification = Extract<ServerMessage, { type: 'agent.notification' }>;
+export type VoiceState = Extract<ServerMessage, { type: 'voice.state' }>;
 type AgentState = Extract<ServerMessage, { type: 'agent.result' }> & {
   phase?: TurnStatus['phase'];
   toolName?: string;
@@ -17,6 +18,7 @@ export function useSurface() {
   const features = ref({ agent: false, artifacts: false, voice: false });
   const agent = shallowRef<AgentState>();
   const notification = shallowRef<AgentNotification>();
+  const voiceState = shallowRef<VoiceState>({ type: 'voice.state', state: 'idle' });
   const audioListeners = new Set<(chunk: AgentAudioChunk) => void>();
   let notificationTimer: ReturnType<typeof setTimeout> | undefined;
   const artifactMessage = ref('');
@@ -64,6 +66,7 @@ export function useSurface() {
     temporary.value = null;
     pill.value = null;
     dismissNotification();
+    voiceState.value = { type: 'voice.state', state: 'idle' };
     readings.value = {};
     agentRequest = undefined;
     artifactRequest = undefined;
@@ -181,6 +184,14 @@ export function useSurface() {
             notification.value = message;
             notificationTimer = setTimeout(dismissNotification, 15_000);
             break;
+          case 'voice.state':
+            voiceState.value = message;
+            if (message.requestId) {
+              agentRequest = message.requestId;
+              artifactMessage.value = '';
+              agent.value = { type: 'agent.result', requestId: message.requestId, status: 'thinking', phase: 'queued' };
+            }
+            break;
           case 'artifact.result':
             if (artifactRequest === message.requestId) {
               artifactRequest = undefined;
@@ -281,7 +292,7 @@ export function useSurface() {
   });
   return {
     id, connected, airSource, pill, presence, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent, active, scenes, temporary, readings, fixture, command, recovered,
-    notification, dismissNotification,
+    notification, dismissNotification, voiceState,
     onAgentAudio(listener: (chunk: AgentAudioChunk) => void) {
       audioListeners.add(listener);
       return () => { audioListeners.delete(listener); };

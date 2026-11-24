@@ -15,7 +15,7 @@ import type { loadArtifacts } from './artifacts';
 import { parseReadOnlyScene } from './live-xml';
 
 type Scenes = Awaited<ReturnType<typeof loadScenes>>;
-type Turn = { requestId: string; controller: AbortController; socket: WebSocket; sessionId: string };
+type Turn = { requestId: string; controller: AbortController; socket?: WebSocket; sessionId: string };
 type Surface = { id: string; activeSceneId: string; presence: Presence; temporary: SceneRecord | null;
   turn?: Turn; superseded: Set<Turn>;
   preview?: { xml: string; requestId: string };
@@ -86,6 +86,11 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   function surfaceForAlert() {
     return [...surfaces.values()].filter(surface => surface.sockets.size && surface.presence !== 'absent')
       .sort((a, b) => b.lastPresenceAt - a.lastPresenceAt)[0];
+  }
+  function surfaceForVoice() {
+    return surfaceForAlert()
+      ?? [...surfaces.values()].filter(surface => surface.sockets.size)
+        .sort((a, b) => b.lastPresenceAt - a.lastPresenceAt)[0];
   }
   function showAgentScene(group: Surface, scene: { xml: string; ttlSeconds?: number }, preview = false) {
     const { ast, bindings } = parseReadOnlyScene(scene.xml);
@@ -164,12 +169,13 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     group.superseded.clear();
   }
 
-  async function askAgent(ws: WebSocket, sessionId: string, group: Surface,
+  async function askAgent(ws: WebSocket | undefined, sessionId: string, group: Surface,
     message: Extract<ClientMessage, { type: 'agent.input' }>) {
     const { requestId, text, request, inputMode = 'text', interrupt } = message;
     const agent = integrations.agent;
+    const deliver = (payload: ServerMessage) => { if (ws) send(ws, payload); else broadcast(group, payload); };
     const result = (status: 'thinking' | 'failed' | 'cancelled', text?: string) =>
-      send(ws, { type: 'agent.result', requestId, status, text });
+      deliver({ type: 'agent.result', requestId, status, text });
     if (!agent || (request === 'preview' && !artifacts)) return result('failed', 'Agent capability is unavailable.');
     const previous = group.turn;
     if (previous?.requestId === requestId) return;
@@ -178,15 +184,17 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     const turn = { requestId, controller, socket: ws, sessionId };
     group.turn = turn;
     if (previous) {
-      send(previous.socket, { type: 'agent.result', requestId: previous.requestId, status: 'cancelled',
-        text: 'Agent request interrupted.' });
+      const cancelMsg: ServerMessage = { type: 'agent.result', requestId: previous.requestId, status: 'cancelled',
+        text: 'Agent request interrupted.' };
+      if (previous.socket) send(previous.socket, cancelMsg);
+      else broadcast(group, cancelMsg);
       // The Agent needs the original HTTP stream alive to steer the same conversation.
       if (previous.sessionId === sessionId) group.superseded.add(previous);
       else previous.controller.abort();
     }
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(95_000)]);
     const current = () => group.turn === turn && !signal.aborted;
-    const forward = (message: ServerMessage) => { if (current()) send(ws, message); };
+    const forward = (message: ServerMessage) => { if (current()) deliver(message); };
     const preview = request === 'preview';
     let shown: { xml: string; record: SceneRecord } | undefined;
     function applyScene(scene: { xml: string; ttlSeconds?: number }) {
@@ -221,7 +229,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
           group.preview = { xml: output.scene.xml, requestId };
         }
       }
-      send(ws, { type: 'agent.result', requestId, status: 'succeeded', text: output.text, speech: output.speech,
+      deliver({ type: 'agent.result', requestId, status: 'succeeded', text: output.text, speech: output.speech,
         preview: preview && Boolean(output.scene) && group.preview?.requestId === requestId });
     } catch {
       if (group.turn !== turn) return;
@@ -354,7 +362,9 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
           void askAgent(ws, browserSession ?? id, group, message);
           break;
         case 'agent.cancel':
-          if (group.turn?.socket === ws && group.turn.requestId === message.requestId) abortTurns(group);
+          if (group.turn && group.turn.requestId === message.requestId && (!group.turn.socket || group.turn.socket === ws)) {
+            abortTurns(group);
+          }
           break;
         case 'artifact.save':
           void saveArtifact(ws, group, message.requestId);
@@ -448,6 +458,37 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       wss.handleUpgrade(request, socket, head, ws => accept(ws, browserSession));
     },
     recentCommands: () => [...commandEvents.values()],
+    notifyVoiceState(state: 'idle' | 'listening' | 'transcribing',
+      options: { keyword?: string; transcript?: string; requestId?: string } = {}) {
+      const group = surfaceForVoice();
+      if (!group) return false;
+      broadcast(group, {
+        type: 'voice.state',
+        state,
+        ...(options.keyword && { keyword: options.keyword.slice(0, 80) }),
+        ...(options.transcript && { transcript: options.transcript.slice(0, 2000) }),
+        ...(options.requestId && { requestId: options.requestId }),
+      });
+      return true;
+    },
+    submitVoiceUtterance(text: string) {
+      const trimmed = text.trim().slice(0, 2000);
+      if (!trimmed) return { ok: false as const, error: 'Empty transcript' };
+      const group = surfaceForVoice();
+      if (!group) return { ok: false as const, error: 'No connected surface' };
+      if (!integrations.agent) return { ok: false as const, error: 'Agent capability is unavailable' };
+      const requestId = randomUUID();
+      broadcast(group, { type: 'voice.state', state: 'idle', transcript: trimmed, requestId });
+      void askAgent(undefined, group.id, group, {
+        type: 'agent.input',
+        requestId,
+        text: trimmed,
+        request: 'temporary',
+        inputMode: 'speech',
+        ...(group.turn && { interrupt: true }),
+      });
+      return { ok: true as const, requestId, surfaceId: group.id };
+    },
     close() {
       stop.forEach(close => close());
       clearInterval(heartbeat);

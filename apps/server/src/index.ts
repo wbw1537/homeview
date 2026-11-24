@@ -31,6 +31,10 @@ async function readBody(req: IncomingMessage, max: number) {
 const digest = (value: string) => createHash('sha256').update(value).digest();
 
 const speechInput = z.strictObject({ text: z.string().trim().min(1).max(500) });
+const wakeStateInput = z.strictObject({
+  state: z.enum(['idle', 'listening', 'transcribing']),
+  keyword: z.string().trim().min(1).max(80).optional(),
+});
 
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -121,9 +125,14 @@ async function main() {
   });
   const runtime = createRuntime(scenes, { music, home, agent, artifacts, voice: Boolean(voice),
     speaker: Boolean(voice) && process.env.HOMEVIEW_AUDIO_OUTPUT === '1' });
+  const wakeTokenRaw = await serviceCredential(process.env, 'HOMEVIEW_WAKE_TOKEN', 'homeview-wake-token').catch(() => undefined);
+  const wakeAuthorization = !previewIp && wakeTokenRaw && /^[!-~]{24,128}$/.test(wakeTokenRaw)
+    ? digest('Bearer ' + wakeTokenRaw) : undefined;
   const authorized = (request: IncomingMessage) => openPreview
     ? request.headers.origin === origin && browserNonce(request) !== undefined
     : runtime.authorize(request, origin);
+  const wakeAuthorized = (request: IncomingMessage) => Boolean(wakeAuthorization)
+    && timingSafeEqual(wakeAuthorization!, digest(request.headers.authorization ?? ''));
   let voiceInFlight = 0;
   const handleRequest: RequestListener = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -139,6 +148,52 @@ async function main() {
       return;
     }
     const path = (req.url ?? '').split('?')[0];
+    if (req.method === 'POST' && (path === '/internal/voice/state' || path === '/internal/voice/utterance')) {
+      if (!wakeAuthorization) { res.writeHead(404).end(); return; }
+      if (!wakeAuthorized(req)) { res.writeHead(401).end(); return; }
+      const type = req.headers['content-type']?.split(';')[0] ?? '';
+      if (path === '/internal/voice/state') {
+        if (type !== 'application/json') { res.writeHead(415).end(); return; }
+        try {
+          const input = wakeStateInput.parse(JSON.parse((await readBody(req, 2048)).toString('utf8')));
+          const delivered = runtime.notifyVoiceState(input.state, { keyword: input.keyword });
+          res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, delivered }));
+        } catch {
+          res.writeHead(400).end();
+        }
+        return;
+      }
+      if (!voice || !agent) { res.writeHead(503).end(); return; }
+      if (!allowedAudio.has(type)) { res.writeHead(415).end(); return; }
+      if (voiceInFlight >= 4) { res.writeHead(429).end(); return; }
+      voiceInFlight++;
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]);
+      res.once('close', () => controller.abort());
+      try {
+        const audio = await readBody(req, 4_194_304);
+        const result = await voice.transcribe(audio, type, signal);
+        const submitted = runtime.submitVoiceUtterance(result.text);
+        if (!submitted.ok) {
+          runtime.notifyVoiceState('idle');
+          if (!res.destroyed) {
+            res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: false, error: submitted.error }));
+          }
+          return;
+        }
+        if (!res.destroyed) {
+          res.writeHead(202, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+            ok: true, requestId: submitted.requestId, text: result.text,
+          }));
+        }
+      } catch {
+        runtime.notifyVoiceState('idle');
+        if (!res.destroyed) res.writeHead(502).end();
+      } finally {
+        voiceInFlight--;
+      }
+      return;
+    }
     if (req.method === 'POST' && (path === '/api/voice/transcribe' || path === '/api/voice/speech')) {
       if (!voice || !authorized(req)) { res.writeHead(403).end(); return; }
       if (voiceInFlight >= 4) { res.writeHead(429).end(); return; }

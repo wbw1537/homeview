@@ -103,6 +103,13 @@ export const agentNotification = z.strictObject({
   title: z.string().max(120).optional(), text: z.string().max(1500), audio: agentAudio.optional(),
   createdAt: z.number().int().positive(),
 });
+export const voiceState = z.strictObject({
+  type: z.literal('voice.state'),
+  state: z.enum(['idle', 'listening', 'transcribing']),
+  keyword: z.string().max(80).optional(),
+  transcript: z.string().max(2000).optional(),
+  requestId: z.uuid().optional(),
+});
 
 export const clientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('surface.hello'), surfaceId, touch: z.boolean() }),
@@ -134,6 +141,7 @@ export const serverMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('agent.delta'), requestId: z.uuid(), delta: z.string().max(4000) }),
   agentAudio.extend({ type: z.literal('agent.audio'), requestId: z.uuid(), seq }),
   agentNotification.extend({ type: z.literal('agent.notification') }),
+  voiceState,
   z.strictObject({ type: z.literal('agent.result'), requestId: z.uuid(),
     status: z.enum(['thinking', 'succeeded', 'failed', 'cancelled']),
     text: z.string().max(3000).optional(), speech: z.string().max(500).optional(), preview: z.boolean().optional() }),

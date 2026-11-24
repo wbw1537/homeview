@@ -7,7 +7,7 @@ import { useSurface } from './connection';
 
 const { id, connected, airSource, pill, presence, active, scenes, temporary, readings, fixture, command, recovered,
   send, setOffline, setLatency, invoke, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent,
-  notification, dismissNotification, onAgentAudio } = useSurface();
+  notification, dismissNotification, voiceState, onAgentAudio } = useSurface();
 
 const query = new URLSearchParams(location.search);
 const debugQuery = query.get('debug') === '1';
@@ -412,7 +412,7 @@ function selectScene(sceneId: string) {
     <!-- Ambient Voice Layer + Collapsible Ask Drawer -->
     <AgentPanel ref="agentPanelRef" :open="agentPanel" :enabled="connected" :allow-preview="features.artifacts" :voice="features.voice"
       :request-id="agent?.requestId" :status="agent?.status" :phase="agent?.phase" :tool-name="agent?.toolName"
-      :answer="agent?.text" :speech="agent?.speech" :on-audio="onAgentAudio" :notification="notification"
+      :answer="agent?.text" :speech="agent?.speech" :on-audio="onAgentAudio" :notification="notification" :wake-state="voiceState"
       :preview="Boolean(agent?.preview && overlay)" :artifact-message="artifactMessage"
       :rollback="features.artifacts && scenes.some(record => record.ast.id === active && record.source === 'agent')"
       @send="ask" @cancel="cancelAgent" @save="savePreview" @rollback="rollback"
