@@ -127,6 +127,7 @@ export const clientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('artifact.save'), requestId: z.uuid() }),
   z.strictObject({ type: z.literal('artifact.rollback'), sceneId, requestId: z.uuid() }),
   z.strictObject({ type: z.literal('command.invoke'), requestId: z.uuid(), command: commands, payload: z.unknown().optional() }),
+  z.strictObject({ type: z.literal('voice.playback'), active: z.boolean(), requestId: z.uuid().optional() }),
 ]);
 export type ClientMessage = z.infer<typeof clientMessage>;
 

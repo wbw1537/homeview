@@ -28,6 +28,7 @@ const emit = defineEmits<{
   save: [];
   rollback: [];
   voiceActive: [active: boolean];
+  playbackChange: [active: boolean, requestId?: string];
 }>();
 
 const text = ref('');
@@ -59,9 +60,15 @@ const actionLabel = computed(() => {
 });
 watch(showCapsule, active => emit('voiceActive', active), { immediate: true });
 
+let activeAudioRequestId: string | undefined;
 const player = createAudioPlayer(active => {
+  const prev = playing.value;
   playing.value = active;
   if (!active) notificationAudioText.value = '';
+  if (active !== prev) {
+    emit('playbackChange', active, activeAudioRequestId);
+    if (!active) activeAudioRequestId = undefined;
+  }
 },
   () => { voiceError.value = '语音播报暂不可用，文字回复仍可见。'; });
 let recorder: MediaRecorder | undefined;
@@ -203,6 +210,7 @@ async function speak() {
 const unsubscribeAudio = props.onAudio(chunk => {
   if (!props.enabled || chunk.requestId === mutedTurn || effectiveCapture.value !== 'idle') return;
   try {
+    activeAudioRequestId = chunk.requestId;
     player.enqueue(chunk.requestId, chunk.seq, audioBlob(chunk));
   } catch {
     voiceError.value = '语音播报失败。';
@@ -246,7 +254,7 @@ onBeforeUnmount(() => { unsubscribeAudio(); stopVoice(); player.close(); });
         <div v-if="lastPrompt" class="voice-transcript">“{{ lastPrompt }}”</div>
         <div class="voice-reply">
           <template v-if="effectiveCapture === 'starting'">正在开启麦克风…</template>
-          <template v-else-if="effectiveCapture === 'recording'">正在聆听你的指令…</template>
+          <template v-else-if="effectiveCapture === 'recording'">{{ wakeState?.keyword === '继续对话' ? '继续聆听你的下一句话…' : '正在聆听你的指令…' }}</template>
           <template v-else-if="effectiveCapture === 'transcribing'">正在识别语音…</template>
           <template v-else-if="busy">{{ answer || turnLabel }}</template>
           <template v-else-if="notificationAudioText">{{ notificationAudioText }}</template>

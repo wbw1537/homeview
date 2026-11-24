@@ -299,6 +299,14 @@ test('resumes proactive events after 404 and disconnect, validates scenes and st
     assert.equal(runtime.notifyVoiceState('transcribing'), true);
     assert.deepEqual(await surface.next('voice.state'), { type: 'voice.state', state: 'transcribing' });
 
+    const events: { type: string; requestId?: string; active?: boolean }[] = [];
+    let resolveFollowup!: () => void;
+    const followupFired = new Promise<void>(resolve => { resolveFollowup = resolve; });
+    runtime.subscribeVoiceEvents(event => {
+      events.push(event);
+      if (event.type === 'followup') resolveFollowup();
+    });
+
     const submitted = runtime.submitVoiceUtterance('客厅现在几度');
     assert.equal(submitted.ok, true);
     const idleState = await surface.next('voice.state');
@@ -313,4 +321,8 @@ test('resumes proactive events after 404 and disconnect, validates scenes and st
     assert.equal(done.text, '客厅温度24度。');
     assert.equal(seen[0]?.inputMode, 'speech');
     assert.deepEqual(seen[0]?.replyModes, ['text', 'speech']);
+    surface.send({ type: 'voice.playback', active: true, requestId: submitted.requestId });
+    surface.send({ type: 'voice.playback', active: false, requestId: submitted.requestId });
+    await followupFired;
+    assert.equal(events.some(e => e.type === 'followup' && e.requestId === submitted.requestId), true);
   });

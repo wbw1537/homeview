@@ -105,7 +105,7 @@ export function createAudioPlayer(onActive: (active: boolean) => void, onError: 
           release(run, clip);
           update(run);
         };
-        const start = run.scheduledUntil > output.currentTime ? run.scheduledUntil : output.currentTime + 0.025;
+        const start = run.scheduledUntil > output.currentTime ? run.scheduledUntil : output.currentTime + 0.045;
         source.start(start);
         clip.stop = () => {
           source.onended = null;

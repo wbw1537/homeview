@@ -219,6 +219,30 @@ async function main() {
       }
       return;
     }
+    if (req.method === 'GET' && path === '/internal/voice/events') {
+      if (!wakeAuthorization) { res.writeHead(404).end(); return; }
+      if (!wakeAuthorized(req)) { res.writeHead(401).end(); return; }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Connection: 'keep-alive',
+      });
+      res.write(': connected\n\n');
+      const unsubscribe = runtime.subscribeVoiceEvents(event => {
+        if (!res.destroyed) {
+          res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+        }
+      });
+      const keepalive = setInterval(() => {
+        if (!res.destroyed) res.write(': ping\n\n');
+      }, 25_000);
+      keepalive.unref();
+      res.once('close', () => {
+        clearInterval(keepalive);
+        unsubscribe();
+      });
+      return;
+    }
     if (req.method !== 'GET') {
       res.writeHead(405, { Allow: 'GET' }).end();
       return;

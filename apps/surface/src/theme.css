@@ -40,21 +40,21 @@
   );
   --glass-sheet-bg: linear-gradient(
     152deg,
-    rgba(248, 251, 255, 0.88) 0%,
-    rgba(236, 243, 251, 0.78) 55%,
-    rgba(242, 247, 253, 0.84) 100%
+    rgba(248, 251, 255, 0.96) 0%,
+    rgba(236, 243, 251, 0.94) 55%,
+    rgba(242, 247, 253, 0.95) 100%
   );
   --glass-pill-bg: linear-gradient(
     155deg,
-    rgba(248, 251, 255, 0.76) 0%,
-    rgba(232, 240, 250, 0.60) 100%
+    rgba(248, 251, 255, 0.92) 0%,
+    rgba(234, 242, 251, 0.88) 100%
   );
+  --glass-border: rgba(255, 255, 255, 0.82);
+  --scrollbar-thumb: rgba(44, 68, 104, 0.24);
   --glass-shadow:
-    0 18px 44px rgba(24, 46, 82, 0.10),
-    0 4px 12px rgba(24, 46, 82, 0.055),
-    inset 0 1.25px 0 rgba(255, 255, 255, 0.88),
-    inset 1px 0 0 rgba(255, 255, 255, 0.54),
-    inset 0 -1px 2px rgba(24, 46, 82, 0.05);
+    0 14px 32px rgba(24, 46, 82, 0.11),
+    0 3px 10px rgba(24, 46, 82, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --glass-rim-grad: linear-gradient(
     142deg,
     rgba(255, 255, 255, 0.94) 0%,
@@ -62,7 +62,7 @@
     rgba(120, 146, 182, 0.24) 68%,
     rgba(255, 255, 255, 0.68) 100%
   );
-  --glass-blur: blur(20px) saturate(1.36);
+  --glass-blur: none;
 
   --divider-line: rgba(24, 46, 82, 0.09);
   --divider-highlight: rgba(255, 255, 255, 0.62);
@@ -136,19 +136,20 @@
   );
   --glass-sheet-bg: linear-gradient(
     152deg,
-    rgba(38, 46, 58, 0.88) 0%,
-    rgba(22, 26, 35, 0.92) 100%
+    rgba(36, 44, 56, 0.96) 0%,
+    rgba(21, 26, 35, 0.97) 100%
   );
   --glass-pill-bg: linear-gradient(
     155deg,
-    rgba(40, 48, 60, 0.72) 0%,
-    rgba(22, 27, 36, 0.78) 100%
+    rgba(38, 46, 58, 0.90) 0%,
+    rgba(22, 27, 36, 0.92) 100%
   );
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb: rgba(212, 226, 246, 0.24);
   --glass-shadow:
-    0 20px 48px rgba(0, 0, 0, 0.38),
-    0 4px 12px rgba(0, 0, 0, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 1px 0 0 rgba(255, 255, 255, 0.06);
+    0 16px 36px rgba(0, 0, 0, 0.36),
+    0 3px 10px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
   --glass-rim-grad: linear-gradient(
     142deg,
     rgba(255, 255, 255, 0.22) 0%,

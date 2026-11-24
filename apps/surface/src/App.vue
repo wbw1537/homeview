@@ -416,7 +416,8 @@ function selectScene(sceneId: string) {
       :preview="Boolean(agent?.preview && overlay)" :artifact-message="artifactMessage"
       :rollback="features.artifacts && scenes.some(record => record.ast.id === active && record.source === 'agent')"
       @send="ask" @cancel="cancelAgent" @save="savePreview" @rollback="rollback"
-      @voice-active="voiceActive = $event" />
+      @voice-active="voiceActive = $event"
+      @playback-change="(active, requestId) => send({ type: 'voice.playback', active, ...(requestId && { requestId }) })" />
 
     <!-- Collapsible Liquid Glass Debug Drawer -->
     <Transition name="drawer">

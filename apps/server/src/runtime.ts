@@ -48,6 +48,20 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   let catalog = [...scenes.pinned, ...(artifacts?.list() ?? [])];
   const surfaces = new Map<string, Surface>();
   const commandEvents = new Map<string, CommandEvent & { error?: string }>();
+  const voiceListeners = new Set<(event: { type: 'followup' | 'playback'; requestId?: string; active?: boolean }) => void>();
+  const voiceTurns = new Map<string, { finished: boolean; playing: boolean; sawAudio: boolean; fallback?: ReturnType<typeof setTimeout> }>();
+  function emitVoiceEvent(event: { type: 'followup' | 'playback'; requestId?: string; active?: boolean }) {
+    for (const listener of voiceListeners) {
+      try { listener(event); } catch {}
+    }
+  }
+  function triggerFollowup(requestId: string) {
+    const entry = voiceTurns.get(requestId);
+    if (!entry) return;
+    clearTimeout(entry.fallback);
+    voiceTurns.delete(requestId);
+    emitVoiceEvent({ type: 'followup', requestId });
+  }
   const wss = new WebSocketServer({ noServer: true, maxPayload: 12_288, perMessageDeflate: false });
   const token = randomUUID();
   const alive = new WeakSet<WebSocket>();
@@ -214,6 +228,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
         onStatus: status => forward({ type: 'agent.status', requestId, ...status }),
         onDelta: delta => forward({ type: 'agent.delta', requestId, delta }),
         onAudio: audio => {
+          const vt = voiceTurns.get(requestId);
+          if (vt) vt.sawAudio = true;
           if (integrations.speaker) forward({ type: 'agent.audio', requestId, ...audio });
         },
         onScene: scene => {
@@ -231,7 +247,18 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       }
       deliver({ type: 'agent.result', requestId, status: 'succeeded', text: output.text, speech: output.speech,
         preview: preview && Boolean(output.scene) && group.preview?.requestId === requestId });
+      const vt = voiceTurns.get(requestId);
+      if (vt) {
+        vt.finished = true;
+        if (!integrations.speaker || (!vt.playing && !vt.sawAudio)) {
+          vt.fallback = setTimeout(() => triggerFollowup(requestId), 350);
+        } else if (!vt.playing) {
+          vt.fallback = setTimeout(() => triggerFollowup(requestId), 1500);
+        }
+      }
     } catch {
+      const vt = voiceTurns.get(requestId);
+      if (vt) { clearTimeout(vt.fallback); voiceTurns.delete(requestId); }
       if (group.turn !== turn) return;
       if (controller.signal.aborted) result('cancelled', 'Agent request cancelled.');
       else result('failed', 'Agent unavailable or returned invalid scene XML.');
@@ -378,6 +405,21 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
             }, () => send(ws, { type: 'artifact.result', requestId, ok: false, text: 'Scene could not be rolled back.' }));
           }
           break;
+        case 'voice.playback': {
+          const { active, requestId } = message;
+          emitVoiceEvent({ type: 'playback', active, requestId });
+          if (requestId) {
+            const vt = voiceTurns.get(requestId);
+            if (vt) {
+              vt.playing = active;
+              clearTimeout(vt.fallback);
+              if (!active && vt.finished) {
+                vt.fallback = setTimeout(() => triggerFollowup(requestId), 180);
+              }
+            }
+          }
+          break;
+        }
         case 'command.invoke': {
           const { requestId, command, payload } = message;
           const key = surfaceKey + '/' + requestId;
@@ -478,6 +520,11 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       if (!group) return { ok: false as const, error: 'No connected surface' };
       if (!integrations.agent) return { ok: false as const, error: 'Agent capability is unavailable' };
       const requestId = randomUUID();
+      for (const [oldId, oldEntry] of voiceTurns) {
+        clearTimeout(oldEntry.fallback);
+        voiceTurns.delete(oldId);
+      }
+      voiceTurns.set(requestId, { finished: false, playing: false, sawAudio: false });
       broadcast(group, { type: 'voice.state', state: 'idle', transcript: trimmed, requestId });
       void askAgent(undefined, group.id, group, {
         type: 'agent.input',
@@ -489,7 +536,14 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       });
       return { ok: true as const, requestId, surfaceId: group.id };
     },
+    subscribeVoiceEvents(listener: (event: { type: 'followup' | 'playback'; requestId?: string; active?: boolean }) => void) {
+      voiceListeners.add(listener);
+      return () => { voiceListeners.delete(listener); };
+    },
     close() {
+      for (const entry of voiceTurns.values()) clearTimeout(entry.fallback);
+      voiceTurns.clear();
+      voiceListeners.clear();
       stop.forEach(close => close());
       clearInterval(heartbeat);
       for (const surface of surfaces.values()) {
