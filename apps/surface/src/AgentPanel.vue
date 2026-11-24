@@ -230,6 +230,9 @@ watch(() => props.wakeState, wake => {
     voiceError.value = '';
     if (wake.partial) lastPrompt.value = wake.partial;
     else if (wake.keyword) lastPrompt.value = wake.keyword;
+  } else if (wake.state === 'transcribing') {
+    if (wake.partial) lastPrompt.value = wake.partial;
+    voiceError.value = '';
   } else if (wake.transcript) {
     lastPrompt.value = wake.transcript;
     voiceError.value = '';

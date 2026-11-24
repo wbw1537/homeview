@@ -35,6 +35,7 @@ const wakeStateInput = z.strictObject({
   state: z.enum(['idle', 'listening', 'transcribing']),
   keyword: z.string().trim().min(1).max(80).optional(),
   partial: z.string().trim().min(1).max(2000).optional(),
+  interrupt: z.boolean().optional(),
 });
 const wakeTextInput = z.strictObject({
   text: z.string().trim().min(1).max(2000),
@@ -160,7 +161,9 @@ async function main() {
         if (type !== 'application/json') { res.writeHead(415).end(); return; }
         try {
           const input = wakeStateInput.parse(JSON.parse((await readBody(req, 4096)).toString('utf8')));
-          const delivered = runtime.notifyVoiceState(input.state, { keyword: input.keyword, partial: input.partial });
+          const delivered = runtime.notifyVoiceState(input.state, {
+            keyword: input.keyword, partial: input.partial, interrupt: input.interrupt,
+          });
           res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, delivered }));
         } catch {
           res.writeHead(400).end();
@@ -202,7 +205,8 @@ async function main() {
         if (!submitted.ok) {
           runtime.notifyVoiceState('idle');
           if (!res.destroyed) {
-            res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: false, error: submitted.error }));
+            const code = submitted.error === 'Empty transcript' ? 422 : 503;
+            res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: false, error: submitted.error }));
           }
           return;
         }

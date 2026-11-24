@@ -501,9 +501,18 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     },
     recentCommands: () => [...commandEvents.values()],
     notifyVoiceState(state: 'idle' | 'listening' | 'transcribing',
-      options: { keyword?: string; partial?: string; transcript?: string; requestId?: string } = {}) {
+      options: { keyword?: string; partial?: string; transcript?: string; requestId?: string; interrupt?: boolean } = {}) {
       const group = surfaceForVoice();
       if (!group) return false;
+      if (options.interrupt || state === 'listening') {
+        for (const [oldId, oldEntry] of voiceTurns) {
+          clearTimeout(oldEntry.fallback);
+          voiceTurns.delete(oldId);
+        }
+      }
+      if (options.interrupt && group.turn) {
+        abortTurns(group);
+      }
       broadcast(group, {
         type: 'voice.state',
         state,
