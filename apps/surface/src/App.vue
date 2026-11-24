@@ -10,6 +10,7 @@ const { id, connected, airSource, pill, presence, active, scenes, temporary, rea
   notification, dismissNotification, voiceState, onAgentAudio } = useSurface();
 
 const query = new URLSearchParams(location.search);
+const hasTouch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
 const debugQuery = query.get('debug') === '1';
 const debug = ref(false);
 const agentPanel = ref(false);
@@ -388,23 +389,27 @@ function selectScene(sceneId: string) {
         :style="overlayDragY ? { transform: `translate3d(-50%, ${overlayDragY}px, 0)`, opacity: Math.max(0.35, 1 - overlayDragY / 260) } : undefined"
         aria-label="临时卡片">
         <div class="ttl-bar" :style="{ width: overlayTtlPct + '%' }"></div>
-        <div class="sheet-grabber" aria-hidden="true"></div>
+        <div v-if="hasTouch" class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-top">
           <span class="sheet-meta">
             <span>{{ overlay.label }}</span>
-            <span style="opacity:0.4">·</span>
-            <span style="opacity:0.65">向下轻扫关闭</span>
+            <template v-if="hasTouch">
+              <span style="opacity:0.4">·</span>
+              <span style="opacity:0.65">向下轻扫关闭</span>
+            </template>
           </span>
           <button type="button" class="sheet-close" aria-label="关闭卡片"
             @click="send({ type: 'surface.gesture', action: 'dismiss' })">×</button>
         </div>
-        <Primitive v-for="(node, index) in overlay.children" :key="overlay.id + '-' + index"
-          v-bind="{ node, readings, now, clock, busy, commandReceipt: commandLabel }" @command="invoke" />
-        <div v-if="agent?.preview" class="sheet-footer-actions">
-          <button type="button" class="scene-button primary" :disabled="!connected || agent.status === 'thinking'"
-            @click="savePreview">保存为常驻场景</button>
-          <button type="button" class="scene-button"
-            @click="send({ type: 'surface.gesture', action: 'dismiss' })">知道了</button>
+        <div class="overlay-body">
+          <Primitive v-for="(node, index) in overlay.children" :key="overlay.id + '-' + index"
+            v-bind="{ node, readings, now, clock, busy, commandReceipt: commandLabel }" @command="invoke" />
+          <div v-if="agent?.preview" class="sheet-footer-actions">
+            <button type="button" class="scene-button primary" :disabled="!connected || agent.status === 'thinking'"
+              @click="savePreview">保存为常驻场景</button>
+            <button type="button" class="scene-button"
+              @click="send({ type: 'surface.gesture', action: 'dismiss' })">知道了</button>
+          </div>
         </div>
       </aside>
     </Transition>

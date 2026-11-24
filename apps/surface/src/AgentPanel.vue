@@ -260,7 +260,9 @@ onBeforeUnmount(() => { unsubscribeAudio(); stopVoice(); player.close(); });
           <template v-else-if="notificationAudioText">{{ notificationAudioText }}</template>
           <template v-else>{{ answer || speech || '正在播报回复…' }}</template>
         </div>
-        <div v-if="busy && answer && effectiveCapture === 'idle'" class="voice-transcript">{{ turnLabel }}</div>
+        <div v-if="busy && answer && effectiveCapture === 'idle'" class="voice-transcript">
+          {{ speaking && phase !== 'tool_start' ? '正在播报…' : turnLabel }}
+        </div>
       </div>
       <button type="button" class="voice-phase-btn" :aria-label="actionLabel === '停止播报' ? '停止语音播报' : undefined"
         @click="onCapsuleAction">

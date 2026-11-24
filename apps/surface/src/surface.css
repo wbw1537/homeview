@@ -909,37 +909,60 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   z-index: 20;
   width: min(94%, 1760px);
   max-height: 84cqh;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--glass-sheet-bg);
   border: 1px solid var(--glass-border);
   border-radius: clamp(22px, 2.0cqw, 32px);
   box-shadow: var(--glass-shadow);
-  padding: clamp(14px, 1.8cqh, 24px) clamp(24px, 2.8cqw, 48px) clamp(18px, 2.4cqh, 32px);
+  padding: clamp(16px, 2.0cqh, 24px) clamp(24px, 2.8cqw, 48px) clamp(18px, 2.4cqh, 30px);
+  transition: bottom 160ms ease-out, max-height 160ms ease-out;
 }
-.overlay-sheet::-webkit-scrollbar,
+.surface.has-voice .overlay-sheet {
+  bottom: clamp(114px, 17.5cqh, 162px);
+  max-height: calc(100cqh - clamp(144px, 22cqh, 200px));
+}
+.overlay-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+.overlay-body::-webkit-scrollbar,
 .drawer::-webkit-scrollbar,
 .agent-notification-content::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-.overlay-sheet::-webkit-scrollbar-track,
+.overlay-body::-webkit-scrollbar-track,
 .drawer::-webkit-scrollbar-track,
 .agent-notification-content::-webkit-scrollbar-track {
   background: transparent;
-  margin: 14px 0;
+  margin: 8px 0;
 }
-.overlay-sheet::-webkit-scrollbar-thumb,
+.overlay-body::-webkit-scrollbar-thumb,
 .drawer::-webkit-scrollbar-thumb,
 .agent-notification-content::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
   border-radius: 999px;
 }
-.overlay-sheet::-webkit-scrollbar-corner,
+.overlay-body::-webkit-scrollbar-corner,
 .drawer::-webkit-scrollbar-corner {
   background: transparent;
+}
+.overlay-sheet .split {
+  height: auto;
+  align-items: center;
+  gap: clamp(18px, 2.6cqw, 44px);
+}
+.overlay-sheet .metric-value {
+  font-size: clamp(34px, 4.2cqw, 64px);
+}
+.overlay-sheet .stack-glass {
+  padding: clamp(14px, 1.8cqh, 24px) clamp(18px, 2.0cqw, 30px);
 }
 .ttl-bar {
   position: absolute;
