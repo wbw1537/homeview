@@ -501,13 +501,14 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     },
     recentCommands: () => [...commandEvents.values()],
     notifyVoiceState(state: 'idle' | 'listening' | 'transcribing',
-      options: { keyword?: string; transcript?: string; requestId?: string } = {}) {
+      options: { keyword?: string; partial?: string; transcript?: string; requestId?: string } = {}) {
       const group = surfaceForVoice();
       if (!group) return false;
       broadcast(group, {
         type: 'voice.state',
         state,
         ...(options.keyword && { keyword: options.keyword.slice(0, 80) }),
+        ...(options.partial && { partial: options.partial.slice(0, 2000) }),
         ...(options.transcript && { transcript: options.transcript.slice(0, 2000) }),
         ...(options.requestId && { requestId: options.requestId }),
       });
@@ -515,7 +516,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     },
     submitVoiceUtterance(text: string) {
       const trimmed = text.trim().slice(0, 2000);
-      if (!trimmed) return { ok: false as const, error: 'Empty transcript' };
+      const meaningful = trimmed.replace(/[\p{P}\p{S}\s]+/gu, '');
+      if (!trimmed || !meaningful) return { ok: false as const, error: 'Empty transcript' };
       const group = surfaceForVoice();
       if (!group) return { ok: false as const, error: 'No connected surface' };
       if (!integrations.agent) return { ok: false as const, error: 'Agent capability is unavailable' };

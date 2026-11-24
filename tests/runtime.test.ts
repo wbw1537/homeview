@@ -294,10 +294,12 @@ test('resumes proactive events after 404 and disconnect, validates scenes and st
     await surface.next('surface.welcome');
     await surface.next('state.snapshot');
 
-    assert.equal(runtime.notifyVoiceState('listening', { keyword: '哈基米' }), true);
-    assert.deepEqual(await surface.next('voice.state'), { type: 'voice.state', state: 'listening', keyword: '哈基米' });
+    assert.equal(runtime.notifyVoiceState('listening', { keyword: '哈基米', partial: '客厅现在' }), true);
+    assert.deepEqual(await surface.next('voice.state'), { type: 'voice.state', state: 'listening', keyword: '哈基米', partial: '客厅现在' });
     assert.equal(runtime.notifyVoiceState('transcribing'), true);
     assert.deepEqual(await surface.next('voice.state'), { type: 'voice.state', state: 'transcribing' });
+    assert.equal(runtime.submitVoiceUtterance('。').ok, false);
+    assert.equal(runtime.submitVoiceUtterance('  ！？ ').ok, false);
 
     const events: { type: string; requestId?: string; active?: boolean }[] = [];
     let resolveFollowup!: () => void;

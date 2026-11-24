@@ -107,6 +107,7 @@ export const voiceState = z.strictObject({
   type: z.literal('voice.state'),
   state: z.enum(['idle', 'listening', 'transcribing']),
   keyword: z.string().max(80).optional(),
+  partial: z.string().max(2000).optional(),
   transcript: z.string().max(2000).optional(),
   requestId: z.uuid().optional(),
 });

@@ -34,6 +34,10 @@ const speechInput = z.strictObject({ text: z.string().trim().min(1).max(500) });
 const wakeStateInput = z.strictObject({
   state: z.enum(['idle', 'listening', 'transcribing']),
   keyword: z.string().trim().min(1).max(80).optional(),
+  partial: z.string().trim().min(1).max(2000).optional(),
+});
+const wakeTextInput = z.strictObject({
+  text: z.string().trim().min(1).max(2000),
 });
 
 const mime: Record<string, string> = {
@@ -148,17 +152,38 @@ async function main() {
       return;
     }
     const path = (req.url ?? '').split('?')[0];
-    if (req.method === 'POST' && (path === '/internal/voice/state' || path === '/internal/voice/utterance')) {
+    if (req.method === 'POST' && (path === '/internal/voice/state' || path === '/internal/voice/utterance' || path === '/internal/voice/text')) {
       if (!wakeAuthorization) { res.writeHead(404).end(); return; }
       if (!wakeAuthorized(req)) { res.writeHead(401).end(); return; }
       const type = req.headers['content-type']?.split(';')[0] ?? '';
       if (path === '/internal/voice/state') {
         if (type !== 'application/json') { res.writeHead(415).end(); return; }
         try {
-          const input = wakeStateInput.parse(JSON.parse((await readBody(req, 2048)).toString('utf8')));
-          const delivered = runtime.notifyVoiceState(input.state, { keyword: input.keyword });
+          const input = wakeStateInput.parse(JSON.parse((await readBody(req, 4096)).toString('utf8')));
+          const delivered = runtime.notifyVoiceState(input.state, { keyword: input.keyword, partial: input.partial });
           res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, delivered }));
         } catch {
+          res.writeHead(400).end();
+        }
+        return;
+      }
+      if (path === '/internal/voice/text') {
+        if (type !== 'application/json') { res.writeHead(415).end(); return; }
+        if (!agent) { res.writeHead(503).end(); return; }
+        try {
+          const input = wakeTextInput.parse(JSON.parse((await readBody(req, 4096)).toString('utf8')));
+          const submitted = runtime.submitVoiceUtterance(input.text);
+          if (!submitted.ok) {
+            runtime.notifyVoiceState('idle');
+            const code = submitted.error === 'Empty transcript' ? 422 : 503;
+            res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: false, error: submitted.error }));
+            return;
+          }
+          res.writeHead(202, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+            ok: true, requestId: submitted.requestId, text: input.text,
+          }));
+        } catch {
+          runtime.notifyVoiceState('idle');
           res.writeHead(400).end();
         }
         return;

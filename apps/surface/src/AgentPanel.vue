@@ -228,7 +228,8 @@ watch(() => props.wakeState, wake => {
     mutedTurn = props.requestId;
     notificationAudioText.value = '';
     voiceError.value = '';
-    if (wake.keyword) lastPrompt.value = wake.keyword;
+    if (wake.partial) lastPrompt.value = wake.partial;
+    else if (wake.keyword) lastPrompt.value = wake.keyword;
   } else if (wake.transcript) {
     lastPrompt.value = wake.transcript;
     voiceError.value = '';
@@ -254,7 +255,9 @@ onBeforeUnmount(() => { unsubscribeAudio(); stopVoice(); player.close(); });
         <div v-if="lastPrompt" class="voice-transcript">“{{ lastPrompt }}”</div>
         <div class="voice-reply">
           <template v-if="effectiveCapture === 'starting'">正在开启麦克风…</template>
-          <template v-else-if="effectiveCapture === 'recording'">{{ wakeState?.keyword === '继续对话' ? '继续聆听你的下一句话…' : '正在聆听你的指令…' }}</template>
+          <template v-else-if="effectiveCapture === 'recording'">
+            {{ wakeState?.partial || (wakeState?.keyword === '继续对话' ? '继续聆听… 说「好了」或静默退出' : '正在聆听你的指令…') }}
+          </template>
           <template v-else-if="effectiveCapture === 'transcribing'">正在识别语音…</template>
           <template v-else-if="busy">{{ answer || turnLabel }}</template>
           <template v-else-if="notificationAudioText">{{ notificationAudioText }}</template>
