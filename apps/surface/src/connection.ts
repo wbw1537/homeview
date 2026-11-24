@@ -1,18 +1,30 @@
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { serverMessage, surfaceId } from '@homeview/protocol';
-import type { ClientMessage, Fixture, Presence, Reading, SceneRecord } from '@homeview/protocol';
+import type { ClientMessage, Fixture, Presence, Reading, SceneRecord, ServerMessage } from '@homeview/protocol';
+
+type TurnStatus = Extract<ServerMessage, { type: 'agent.status' }>;
+export type AgentAudioChunk = Extract<ServerMessage, { type: 'agent.audio' }>;
+export type AgentNotification = Extract<ServerMessage, { type: 'agent.notification' }>;
+type AgentState = Extract<ServerMessage, { type: 'agent.result' }> & {
+  phase?: TurnStatus['phase'];
+  toolName?: string;
+};
 
 export function useSurface() {
   const query = new URLSearchParams(location.search);
   const id = surfaceId.safeParse(query.get('surface')).data ?? 'dev-preview';
   const connected = ref(false);
   const features = ref({ agent: false, artifacts: false, voice: false });
-  const agent = shallowRef<Extract<import('@homeview/protocol').ServerMessage, { type: 'agent.result' }>>();
+  const agent = shallowRef<AgentState>();
+  const notification = shallowRef<AgentNotification>();
+  const audioListeners = new Set<(chunk: AgentAudioChunk) => void>();
+  let notificationTimer: ReturnType<typeof setTimeout> | undefined;
   const artifactMessage = ref('');
   let agentRequest: string | undefined;
   let artifactRequest: string | undefined;
   const airSource = ref<'mock' | 'homeassistant'>('mock');
   const pill = shallowRef<{label: string; expiresAt: number} | null>(null);
+  let notificationPill: typeof pill.value = null;
   const presence = ref<Presence>('ambient');
   const active = ref('clock');
   const scenes = shallowRef<SceneRecord[]>([]);
@@ -40,11 +52,18 @@ export function useSurface() {
     socket.send(JSON.stringify(message));
     return true;
   }
+  function dismissNotification() {
+    clearTimeout(notificationTimer);
+    if (pill.value === notificationPill) pill.value = null;
+    notificationPill = null;
+    notification.value = undefined;
+  }
   function loseConnection() {
     connected.value = false;
     active.value = 'clock';
     temporary.value = null;
     pill.value = null;
+    dismissNotification();
     readings.value = {};
     agentRequest = undefined;
     artifactRequest = undefined;
@@ -136,7 +155,31 @@ export function useSurface() {
             active.value = message.activeSceneId;
             break;
           case 'agent.result':
-            if (agentRequest === message.requestId) agent.value = message;
+            if (agentRequest === message.requestId) {
+              if (message.status === 'thinking') agent.value = { ...agent.value, ...message, phase: 'thinking' };
+              else agent.value = { ...message, text: message.text ?? agent.value?.text };
+            }
+            break;
+          case 'agent.status':
+            if (agent.value?.requestId === message.requestId && agent.value.status === 'thinking') {
+              agent.value = { ...agent.value, phase: message.phase, toolName: message.tool };
+            }
+            break;
+          case 'agent.delta':
+            if (agent.value?.requestId === message.requestId && agent.value.status === 'thinking') {
+              agent.value = { ...agent.value, text: (agent.value.text ?? '') + message.delta };
+            }
+            break;
+          case 'agent.audio':
+            if (agent.value?.requestId === message.requestId && agent.value.status === 'thinking') {
+              for (const listener of audioListeners) listener(message);
+            }
+            break;
+          case 'agent.notification':
+            clearTimeout(notificationTimer);
+            notificationPill = pill.value?.label === (message.title || message.text).slice(0, 90) ? pill.value : null;
+            notification.value = message;
+            notificationTimer = setTimeout(dismissNotification, 15_000);
             break;
           case 'artifact.result':
             if (artifactRequest === message.requestId) {
@@ -149,7 +192,10 @@ export function useSurface() {
             active.value = message.sceneId;
             break;
           case 'scene.upsert':
-            if (message.scene.targets.includes(id)) temporary.value = message.scene;
+            if (message.scene.targets.includes(id)) {
+              temporary.value = message.scene;
+              if (agent.value?.preview) agent.value = { ...agent.value, preview: false };
+            }
             break;
           case 'scene.dismiss':
             if (temporary.value?.ast.id === message.sceneId) {
@@ -206,12 +252,13 @@ export function useSurface() {
     receiptTimer = setTimeout(() => finishCommand('failed', 'No command confirmation received'), 4000);
   }
 
-  function ask(text: string, request: 'temporary' | 'preview', inputMode?: 'text' | 'speech') {
+  function ask(text: string, request: 'temporary' | 'preview', inputMode?: 'text' | 'speech', interrupt?: boolean) {
     const requestId = crypto.randomUUID();
-    if (send({ type: 'agent.input', text, request, requestId, inputMode })) {
+    if (send({ type: 'agent.input', text, request, requestId, inputMode,
+      ...((interrupt || agent.value?.status === 'thinking') && { interrupt: true }) })) {
       agentRequest = requestId;
       artifactMessage.value = '';
-      agent.value = { type: 'agent.result', requestId, status: 'thinking' };
+      agent.value = { type: 'agent.result', requestId, status: 'thinking', phase: 'queued' };
     }
   }
   function savePreview() {
@@ -234,6 +281,11 @@ export function useSurface() {
   });
   return {
     id, connected, airSource, pill, presence, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent, active, scenes, temporary, readings, fixture, command, recovered,
+    notification, dismissNotification,
+    onAgentAudio(listener: (chunk: AgentAudioChunk) => void) {
+      audioListeners.add(listener);
+      return () => { audioListeners.delete(listener); };
+    },
     send, setOffline, invoke,
     setLatency: (enabled: boolean) => { latency = enabled ? 850 : 0; },
   };

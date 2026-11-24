@@ -36,7 +36,13 @@ HTTPS Agent requests omit local provider readings by default. Set
 `HOMEVIEW_AGENT_SHARE_STATE=1` only for an approved remote data path. Set
 `HOMEVIEW_AGENT_TURN_CONTEXT=1` when the remote Agent supports origin and
 delivery fields. The legacy loopback fixture can continue on the original
-turn schema.
+turn schema. HomeView requests SSE and accepts JSON turn responses.
+
+HomeView also connects to `GET /v1/events/stream` when an Agent URL is
+configured. The server reuses the Agent bearer and resumes with
+`Last-Event-ID` after disconnects. Set `HOMEVIEW_AGENT_EVENTS=0` to disable the
+subscription. An Agent that returns 404 for this path remains available for
+interactive turns.
 
 Set `HOMEVIEW_ARTIFACT_DIR` to an absolute directory dedicated to a single
 HomeView process to enable pinned previews. **Preview pinned scene** creates a
@@ -51,8 +57,12 @@ scenes, while a fresh Surface begins at its default scene.
 Set `HOMEVIEW_VOICE_VIA_AGENT=1` for the Personal Agent's two audio routes.
 HomeView reuses the configured Agent address and service credential, and the
 Agent forwards to its private Voice Gateway. Set `HOMEVIEW_AUDIO_OUTPUT=1`
-on a terminal with playback. Voice input then requests a short spoken reply
-alongside text. The UI offers Play answer and Stop playback.
+on a terminal with playback. Typed and spoken turns then request speech
+alongside text. The Surface plays streamed chunks in sequence and can play
+proactive audio while idle. Use the corner **语音** control to start recording
+from Chromium's selected microphone, including a ReSpeaker Lite configured
+as the default input. Users can start a recording or submit a new prompt
+during a reply to stop its audio and interrupt the turn.
 
 For a standalone development provider, set `HOMEVIEW_VOICE_URL` to its API
 base ending in `/v1`. Use

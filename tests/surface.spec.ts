@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { expect, test } from '@playwright/test';
+import { expect, test, type WebSocketRoute } from '@playwright/test';
+import type { ClientMessage, ServerMessage } from '@homeview/protocol';
 
 test('renders XML, changes fixtures, acknowledges mock input, and recovers from gaps and disconnect', async ({ page }, info) => {
   const errors: string[] = [];
@@ -104,11 +105,12 @@ test('uses a separate Agent process for voice, temporary scenes, saving and roll
   await page.getByRole('button', { name: '助手', exact: true }).click();
   await page.getByLabel('输入指令或问题').fill('Show me the living room air');
   await page.getByRole('button', { name: '发送', exact: true }).click();
-  await expect(page.getByText('Fixture answer. The card uses live Surface bindings.')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: '助手面板' })
+    .getByText('Fixture answer. The card uses live Surface bindings.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
   await page.getByRole('button', { name: '关闭卡片' }).click();
   if (process.env.HOMEVIEW_VOICE_URL || process.env.HOMEVIEW_VOICE_VIA_AGENT === '1') {
-    await page.getByRole('button', { name: '语音输入', exact: true }).click();
+    await page.getByRole('button', { name: '语音', exact: true }).click();
     await expect(page.getByRole('button', { name: '停止并发送' })).toBeVisible();
     await expect.poll(() => page.evaluate(() => navigator.mediaDevices !== undefined)).toBe(true);
     await page.waitForTimeout(300);
@@ -132,6 +134,122 @@ test('uses a separate Agent process for voice, temporary scenes, saving and roll
   await page.getByRole('button', { name: '回滚当前场景' }).click();
   await expect(page.getByText('Scene rolled back.')).toBeVisible();
   await expect(page.locator('.text-clock')).toBeVisible();
+});
+
+function silentWav(seconds: number) {
+  const rate = 8000;
+  const length = Math.round(rate * seconds) * 2;
+  const bytes = Buffer.alloc(44 + length);
+  bytes.write('RIFF');
+  bytes.writeUInt32LE(36 + length, 4);
+  bytes.write('WAVEfmt ', 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(rate, 24);
+  bytes.writeUInt32LE(rate * 2, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write('data', 36);
+  bytes.writeUInt32LE(length, 40);
+  return { mime: 'audio/wav' as const, data: bytes.toString('base64') };
+}
+
+test('streams feedback, schedules ordered audio consecutively, and cleans up on barge-in', async ({ page }) => {
+  let surface!: WebSocketRoute;
+  const send = (message: ServerMessage) => surface.send(JSON.stringify(message));
+  const turns: Extract<ClientMessage, { type: 'agent.input' }>[] = [];
+  await page.routeWebSocket('**/ws/surface', route => {
+    surface = route;
+    route.onMessage(data => {
+      const message = JSON.parse(data.toString()) as ClientMessage;
+      if (message.type === 'agent.input') turns.push(message);
+      if (message.type !== 'surface.hello') return;
+      send({ type: 'surface.welcome', surfaceId: message.surfaceId, stateSeq: 0, activeSceneId: 'clock',
+        presence: 'ambient', airSource: 'mock', agent: true, artifacts: false, voice: true, scenes: [], temporary: null });
+      send({ type: 'state.snapshot', seq: 0, values: {}, fixture: 'clear' });
+    });
+  });
+  const cspViolations: string[] = [];
+  page.on('console', message => {
+    if (/Content Security Policy directive: "(?:media|connect)-src /.test(message.text())) cspViolations.push(message.text());
+  });
+  await page.addInitScript(() => {
+    const log = { starts: [] as { when: number; duration: number }[], created: [] as string[], revoked: [] as string[] };
+    Object.assign(window, { playbackLog: log });
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, when = 0) {
+      log.starts.push({ when, duration: this.buffer!.duration });
+      start.call(this, when);
+    };
+    const create = URL.createObjectURL;
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      log.created.push(url);
+      return url;
+    };
+    const revoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = url => { log.revoked.push(url); revoke(url); };
+  });
+  const playback = () => page.evaluate(() => (window as unknown as { playbackLog: {
+    starts: { when: number; duration: number }[]; created: string[]; revoked: string[];
+  } }).playbackLog);
+  const drawer = page.getByRole('complementary', { name: '助手面板' });
+  const response = await page.goto('/?surface=stream-test');
+  expect(response?.headers()['content-security-policy']).toContain("media-src 'self' blob:;");
+  await page.getByRole('button', { name: '助手', exact: true }).click();
+  const submit = async (text: string) => {
+    await drawer.getByLabel('输入指令或问题').fill(text);
+    await drawer.getByRole('button', { name: '发送', exact: true }).click();
+  };
+  await submit('First question');
+  await expect.poll(() => turns.length).toBe(1);
+  const first = turns[0]!.requestId;
+  send({ type: 'agent.status', requestId: first, phase: 'queued' });
+  await expect(drawer.getByText('正在排队…')).toBeVisible();
+  send({ type: 'agent.status', requestId: first, phase: 'tool_start', tool: 'weather' });
+  send({ type: 'agent.delta', requestId: first, delta: 'Live ' });
+  send({ type: 'agent.delta', requestId: first, delta: 'answer' });
+  await expect(drawer.getByText('正在使用工具… weather')).toBeVisible();
+  await expect(drawer.getByText('Live answer')).toBeVisible();
+  await expect(page.locator('.voice-reply')).toHaveText('Live answer');
+
+  send({ type: 'agent.audio', requestId: first, seq: 1, ...silentWav(1.2) });
+  await expect.poll(async () => (await playback()).created.length).toBe(1);
+  expect((await playback()).starts).toHaveLength(0);
+  send({ type: 'agent.audio', requestId: first, seq: 0, ...silentWav(0.8) });
+  await expect.poll(async () => (await playback()).starts.length).toBe(2);
+  const { created, starts: [head, tail] } = await playback();
+  expect(head!.duration).toBeCloseTo(0.8);
+  expect(tail!.duration).toBeCloseTo(1.2);
+  expect(tail!.when).toBeCloseTo(head!.when + head!.duration, 8);
+
+  await submit('Replace that request');
+  await expect.poll(() => turns.length).toBe(2);
+  expect(turns[1]!.interrupt).toBe(true);
+  await expect.poll(async () => (await playback()).revoked).toEqual(expect.arrayContaining(created));
+  send({ type: 'agent.audio', requestId: first, seq: 2, ...silentWav(0.1) });
+  send({ type: 'agent.delta', requestId: first, delta: 'Stale answer' });
+  const second = turns[1]!.requestId;
+  send({ type: 'agent.audio', requestId: second, seq: 1, ...silentWav(0.1) });
+  await expect.poll(async () => (await playback()).created.length).toBe(3);
+  expect((await playback()).starts).toHaveLength(2);
+  send({ type: 'agent.result', requestId: second, status: 'succeeded', text: 'Replacement answer' });
+  await expect(drawer.getByText('Replacement answer')).toBeVisible();
+  await expect.poll(async () => (await playback()).revoked.length).toBe(3);
+  expect((await playback()).starts).toHaveLength(3);
+
+  send({ type: 'attention.pill', label: 'Weather update', expiresAt: Date.now() + 15_000 });
+  send({ type: 'agent.notification', id: 'weather-update', urgency: 'normal', title: 'Weather update',
+    text: 'Rain <b>tonight</b>', createdAt: Date.now(), audio: silentWav(0.2) });
+  const notification = page.getByRole('complementary', { name: '助手通知' });
+  await expect(notification.getByText('Rain <b>tonight</b>')).toBeVisible();
+  await expect.poll(async () => (await playback()).starts.length).toBe(4);
+  await expect.poll(async () => (await playback()).revoked.length).toBe(4);
+  await notification.getByRole('button', { name: '关闭通知' }).click();
+  await expect(notification).toBeHidden();
+  await expect(page.locator('.top-pill')).toBeHidden();
+  expect(cspViolations).toEqual([]);
 });
 
 test('renders read-only provider data and a proxied cover through the production entry point', async ({ page }, info) => {

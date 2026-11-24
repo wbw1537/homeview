@@ -814,16 +814,16 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   display: flex;
   align-items: center;
   gap: 8px;
-  opacity: 0.08;
-  transition: opacity 240ms ease;
 }
-.corner-controls:hover,
-.corner-controls:focus-within,
-.corner-controls.revealed,
-.presence-near .corner-controls {
+.corner-controls:hover .corner-btn,
+.corner-controls:focus-within .corner-btn,
+.corner-controls.revealed .corner-btn,
+.presence-near .corner-controls .corner-btn {
   opacity: 0.92;
 }
 .corner-btn {
+  opacity: 0.08;
+  transition: opacity 240ms ease;
   min-height: 44px;
   padding: 0 14px;
   border-radius: 999px;
@@ -839,6 +839,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   align-items: center;
   gap: 7px;
 }
+.corner-btn.corner-voice { opacity: 0.74; }
 .corner-btn.icon-only {
   width: 44px;
   padding: 0;
@@ -865,6 +866,37 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   font-size: clamp(13px, 1.1cqw, 20px);
   font-weight: 560;
 }
+.agent-notification {
+  position: absolute;
+  top: clamp(68px, 9.2cqh, 110px);
+  right: clamp(18px, 2.2cqw, 40px);
+  z-index: 29;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: min(400px, calc(100% - 36px));
+  padding: 12px 12px 12px 18px;
+  border-radius: 22px;
+  border: 1px solid var(--btn-border);
+  background: var(--glass-sheet-bg);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+  color: var(--ink-primary);
+}
+.agent-notification[data-urgency="critical"] { border-color: var(--tone-amber-border); }
+.agent-notification-content {
+  flex: 1;
+  min-width: 0;
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.agent-notification-content p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.agent-notification-content strong + p { margin-top: 4px; }
+.agent-notification .sheet-close { flex: 0 0 auto; }
 
 /* ================= DEPTH-RECEDING LIQUID GLASS TEMPORARY OVERLAY ================= */
 .overlay-scrim {
@@ -1051,6 +1083,10 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-answer {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .voice-phase-btn {
   flex: 0 0 auto;

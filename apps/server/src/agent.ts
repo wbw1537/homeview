@@ -1,13 +1,49 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
+import { agentAudio, agentPhase } from '@homeview/protocol';
 import type { Reading } from '@homeview/protocol';
 import { providerUrl, readBytes } from './adapters/http';
 import { serviceCredential } from './credentials';
 
+const scene = z.strictObject({ xml: z.string().min(1).max(16_384),
+  ttlSeconds: z.number().int().min(5).max(120).optional() });
 const output = z.strictObject({
   version: z.literal(1), text: z.string().max(3000), speech: z.string().min(1).max(500).optional(),
-  scene: z.strictObject({ xml: z.string().min(1).max(16_384),
-    ttlSeconds: z.number().int().min(5).max(120).optional() }).optional(),
+  scene: scene.optional(),
 });
+const status = z.strictObject({
+  phase: agentPhase, tool: z.string().max(120).optional(), isError: z.boolean().optional(),
+});
+const delta = z.strictObject({ delta: z.string().max(4000) });
+const audio = agentAudio.extend({ seq: z.number().int().nonnegative(), text: z.string().optional() });
+const done = output.extend({ turnId: z.uuid().optional(), superseded: z.boolean().optional(),
+  usage: z.strictObject({ input: z.number(), output: z.number(), cacheRead: z.number() }).optional() });
+const timestampMs = z.union([
+  z.number().int().positive(),
+  z.iso.datetime({ offset: true }).transform(value => Date.parse(value)).pipe(z.number().int().positive()),
+]);
+const proactive = z.strictObject({
+  seq: z.number().int().nonnegative(),
+  id: z.string().min(1).max(80),
+  principalId: z.string().min(1).max(80).optional(),
+  urgency: z.enum(['low', 'normal', 'critical']),
+  title: z.string().max(160).transform(value => value.slice(0, 120)).optional(),
+  text: z.string().max(3000).transform(value => value.slice(0, 1500)),
+  speechText: z.string().max(500).optional(),
+  audio: agentAudio.optional(),
+  scene: scene.optional(),
+  channels: z.array(z.string().min(1).max(64)).max(8).optional(),
+  quietDowngraded: z.boolean(),
+  createdAt: timestampMs,
+});
+
+export type ProactiveEvent = z.infer<typeof proactive>;
+export interface AgentTurnCallbacks {
+  onStatus?: (update: Omit<z.infer<typeof status>, 'isError'>) => void;
+  onDelta?: (delta: string) => void;
+  onAudio?: (chunk: Omit<z.infer<typeof audio>, 'text'>) => void;
+  onScene?: (suggestion: z.infer<typeof scene>) => void;
+}
 export interface AgentTurn {
   sessionId: string;
   text: string;
@@ -16,8 +52,98 @@ export interface AgentTurn {
   originSurfaceId?: string;
   inputMode?: 'text' | 'speech';
   replyModes?: ('text' | 'speech')[];
+  interrupt?: boolean;
 }
-export type Agent = (turn: AgentTurn, signal: AbortSignal) => Promise<z.infer<typeof output>>;
+export type Agent = ((turn: AgentTurn, signal: AbortSignal, callbacks?: AgentTurnCallbacks) =>
+  Promise<z.infer<typeof output>>) & {
+  subscribeEvents?: (onEvent: (event: ProactiveEvent) => void, signal: AbortSignal) => Promise<void>;
+};
+
+function isEventStream(response: Response) {
+  return response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream';
+}
+
+const maxFrameLength = 3_000_000;
+async function* frames(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Missing Agent event stream');
+  const decoder = new TextDecoder();
+  let line = '';
+  let event = '';
+  let id: string | undefined;
+  let data: string[] = [];
+  let frameLength = 0;
+  let afterCR = false;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) return;
+      const decoded = decoder.decode(chunk.value, { stream: true });
+      if (!decoded) continue;
+      let offset = afterCR && decoded.startsWith('\n') ? 1 : 0;
+      const endings = /\r\n|\r|\n/g;
+      endings.lastIndex = offset;
+      for (let end = endings.exec(decoded); end; end = endings.exec(decoded)) {
+        line += decoded.slice(offset, end.index);
+        offset = endings.lastIndex;
+        frameLength += line.length + 1;
+        if (frameLength > maxFrameLength) throw new Error('Agent event exceeds the size limit');
+        if (!line) {
+          if (data.length) yield { event, id, data: data.join('\n') };
+          event = '';
+          id = undefined;
+          data = [];
+          frameLength = 0;
+        } else {
+          const colon = line.indexOf(':');
+          const field = colon < 0 ? line : line.slice(0, colon);
+          const value = colon < 0 ? '' : line.slice(colon + (line[colon + 1] === ' ' ? 2 : 1));
+          if (field === 'event') event = value;
+          if (field === 'data') data.push(value);
+          if (field === 'id' && !value.includes('\0')) id = value;
+        }
+        line = '';
+      }
+      line += decoded.slice(offset);
+      if (line.length + frameLength > maxFrameLength) throw new Error('Agent event exceeds the size limit');
+      afterCR = decoded.endsWith('\r');
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+async function streamOutput(response: Response, callbacks: AgentTurnCallbacks = {}) {
+  for await (const frame of frames(response)) {
+    switch (frame.event) {
+      case 'status': {
+        const { phase, tool } = status.parse(JSON.parse(frame.data));
+        callbacks.onStatus?.({ phase, ...(tool !== undefined && { tool }) });
+        break;
+      }
+      case 'text_delta':
+        callbacks.onDelta?.(delta.parse(JSON.parse(frame.data)).delta);
+        break;
+      case 'audio_chunk': {
+        const { seq, mime, data } = audio.parse(JSON.parse(frame.data));
+        callbacks.onAudio?.({ seq, mime, data });
+        break;
+      }
+      case 'scene':
+        callbacks.onScene?.(scene.parse(JSON.parse(frame.data)));
+        break;
+      case 'done': {
+        const { turnId: _id, usage: _usage, superseded: _superseded, ...result } = done.parse(JSON.parse(frame.data));
+        return result;
+      }
+      case 'error':
+        throw new Error('Agent reported a turn error');
+      // Meta and speech_override carry Agent metadata. Audio and final speech have their own frames.
+    }
+  }
+  throw new Error('Agent stream ended before done');
+}
 
 export async function agentFromEnv(env: NodeJS.ProcessEnv): Promise<Agent | undefined> {
   const url = env.HOMEVIEW_AGENT_URL;
@@ -32,14 +158,54 @@ export async function agentFromEnv(env: NodeJS.ProcessEnv): Promise<Agent | unde
   const endpoint = new URL(base);
   endpoint.pathname = base.pathname.replace(/\/$/, '') + '/v1/turn';
   const includeContext = env.HOMEVIEW_AGENT_TURN_CONTEXT === '1' || env.HOMEVIEW_VOICE_VIA_AGENT === '1';
+  const includeReplyModes = includeContext || env.HOMEVIEW_AUDIO_OUTPUT === '1';
   const includeState = env.HOMEVIEW_AGENT_SHARE_STATE === '1' ||
     (base.protocol === 'http:' && env.HOMEVIEW_AGENT_SHARE_STATE !== '0');
-  return async ({ originSurfaceId, inputMode, replyModes, ...turn }, signal) => {
+  const headers = { Authorization: 'Bearer ' + token };
+  const agent: Agent = async ({ originSurfaceId, inputMode, replyModes, interrupt, ...turn }, signal, callbacks) => {
     const response = await fetch(endpoint, { method: 'POST', signal, redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      headers: { ...headers, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
       body: JSON.stringify({ version: 1, ...turn, sessionId: sessionId ?? turn.sessionId, state: includeState ? turn.state : {},
-        ...(includeContext && { originSurfaceId, inputMode, replyModes }) }) });
-    if (!response.ok) throw new Error('Agent service unavailable');
+        ...(interrupt && { interrupt }), ...(includeContext && { originSurfaceId, inputMode }),
+        ...(includeReplyModes && { replyModes }) }) });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error('Agent service unavailable');
+    }
+    if (isEventStream(response)) return streamOutput(response, callbacks);
     return output.parse(JSON.parse(new TextDecoder().decode(await readBytes(response, 32_768))));
   };
+  if (env.HOMEVIEW_AGENT_EVENTS !== '0') {
+    const eventsEndpoint = new URL(base);
+    eventsEndpoint.pathname = base.pathname.replace(/\/$/, '') + '/v1/events/stream';
+    agent.subscribeEvents = async (onEvent, signal) => {
+      let lastEventId: string | undefined;
+      let backoff = 1000;
+      while (!signal.aborted) {
+        const started = performance.now();
+        try {
+          const response = await fetch(eventsEndpoint, { method: 'GET', signal, redirect: 'error',
+            headers: { ...headers, Accept: 'text/event-stream', ...(lastEventId && { 'Last-Event-ID': lastEventId }) } });
+          if (response.ok && isEventStream(response)) {
+            for await (const frame of frames(response)) {
+              if (signal.aborted) return;
+              if (frame.event !== 'proactive') continue;
+              let raw: unknown;
+              try { raw = JSON.parse(frame.data); } catch { continue; }
+              const event = proactive.safeParse(raw);
+              if (!event.success) continue;
+              lastEventId = frame.id && /^[!-~]{1,120}$/.test(frame.id) ? frame.id : String(event.data.seq);
+              backoff = 1000;
+              onEvent(event.data);
+            }
+          } else await response.body?.cancel();
+        } catch { /* Retry disconnects and unavailable Agents, including JSON-only versions. */ }
+        if (signal.aborted) return;
+        if (performance.now() - started >= 30_000) backoff = 1000;
+        await delay(backoff, undefined, { signal, ref: false }).catch(() => {});
+        backoff = Math.min(backoff * 2, 30_000);
+      }
+    };
+  }
+  return agent;
 }

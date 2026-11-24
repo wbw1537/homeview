@@ -23,13 +23,34 @@ Home Assistant publish namespaced typed readings with sources and timestamps.
 The shell can show a transient `attention.pill`. A `scene.catalog` replaces
 the pinned catalog and includes the current Surface's selection.
 
-`agent.input` and `agent.cancel` use a request UUID. `agent.input` can also
-identify transcribed speech through `inputMode`. The runtime maps the local
-Surface to the configured Agent conversation and delivery modes. Local
-provider state travels to a remote Agent only when explicitly enabled.
-HomeView calls the Agent's versioned `POST /v1/turn`, verifies the result,
-and validates read-only XML before publication. `agent.result` returns
-the status, text, and optional speech. An approved pinned preview is temporarily
-visible only on the requesting Surface. `artifact.save` identifies the
-preview by its request UUID, and `artifact.rollback` identifies the active saved
-scene. Changes are written atomically before the catalog is updated.
+`agent.input` and `agent.cancel` use a request UUID. `agent.input` can identify
+transcribed speech through `inputMode` and supersede an active request with
+`interrupt: true`. The runtime maps the local Surface to the configured Agent
+conversation and delivery modes. Local provider state travels to a remote
+Agent only when explicitly enabled.
+
+HomeView requests SSE from the Agent's `POST /v1/turn` and accepts legacy JSON
+responses. For a streamed turn, the runtime forwards `agent.status`,
+`agent.delta` and, when speaker output is enabled, `agent.audio` to the
+requesting connection. Each message carries the turn's request UUID. Audio
+sequence numbers start at zero. The browser schedules decoded audio
+consecutively, uses Blob URLs for media playback, and revokes them after
+playback or cancellation. A turn can skip missing audio sequence numbers once
+the final `agent.result` arrives. That result carries the terminal status, text,
+and optional speech.
+
+The runtime validates each new scene through the read-only Live XML parser
+before publication. A streamed scene appears as soon as it passes validation.
+An approved pinned preview is temporarily visible only on the requesting
+Surface and is eligible to save after the turn succeeds. `artifact.save`
+identifies the preview by its request UUID, and `artifact.rollback` identifies
+the active saved scene. Changes are written atomically before the catalog is
+updated.
+
+The Agent's proactive event stream routes `attention.pill` and
+`agent.notification` to the connected, present Surface with the most recent
+presence update. The notification includes its urgency and creation time,
+and can carry audio on a speaker-enabled Surface. Optional scenes use the same
+read-only parser, must be temporary, and cannot reuse reserved or catalog
+scene IDs. A rejected scene leaves the text notification available. The
+browser clears the notification after 15 seconds or when the user dismisses it.

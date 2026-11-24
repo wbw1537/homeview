@@ -6,12 +6,14 @@ import Primitive from './Primitive.vue';
 import { useSurface } from './connection';
 
 const { id, connected, airSource, pill, presence, active, scenes, temporary, readings, fixture, command, recovered,
-  send, setOffline, setLatency, invoke, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent } = useSurface();
+  send, setOffline, setLatency, invoke, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent,
+  notification, dismissNotification, onAgentAudio } = useSurface();
 
 const query = new URLSearchParams(location.search);
 const debugQuery = query.get('debug') === '1';
 const debug = ref(false);
 const agentPanel = ref(false);
+const agentPanelRef = ref<InstanceType<typeof AgentPanel>>();
 const voiceActive = ref(false);
 const forcedOffline = ref(false);
 const slow = ref(false);
@@ -256,6 +258,8 @@ function selectScene(sceneId: string) {
     <div class="corner-controls" :class="{ revealed: debugQuery || debug || agentPanel }">
       <button v-if="features.agent" type="button" class="corner-btn" :aria-expanded="agentPanel"
         @click="agentPanel = !agentPanel; debug = false">助手</button>
+      <button v-if="features.voice && connected" type="button" class="corner-btn corner-voice"
+        @click="agentPanelRef?.triggerRecord()">语音</button>
       <button type="button" class="corner-btn" :aria-label="theme === 'light' ? '切换夜间模式' : '切换日间模式'"
         @click="toggleTheme">{{ theme === 'light' ? '日间' : '夜间' }}</button>
       <button type="button" class="corner-btn icon-only" aria-label="调试控制" :aria-expanded="debug"
@@ -267,12 +271,22 @@ function selectScene(sceneId: string) {
     <Transition name="pill">
       <div v-if="!connected" class="offline-chip" role="status">离线 · 本地时钟</div>
     </Transition>
+    <Transition name="pill">
+      <aside v-if="connected && notification" class="agent-notification" :data-urgency="notification.urgency"
+        aria-label="助手通知">
+        <div class="agent-notification-content" role="status">
+          <strong v-if="notification.title">{{ notification.title }}</strong>
+          <p>{{ notification.text }}</p>
+        </div>
+        <button class="sheet-close" type="button" aria-label="关闭通知" @click="dismissNotification">×</button>
+      </aside>
+    </Transition>
 
     <!-- Underlying Full-Bleed Stage -->
     <div class="stage-wrapper">
       <!-- Top-Right Background Activity / Music Micro-Pill -->
       <Transition name="pill">
-        <button v-if="topPill && connected" type="button" class="top-pill"
+        <button v-if="topPill && connected && !notification" type="button" class="top-pill"
           @click="topPill.kind === 'music' ? selectScene('music') : undefined">
           <img v-if="topPill.kind === 'music' && topPill.cover" :src="topPill.cover" alt="" />
           <span v-if="topPill.kind === 'music'" class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -396,8 +410,9 @@ function selectScene(sceneId: string) {
     </Transition>
 
     <!-- Ambient Voice Layer + Collapsible Ask Drawer -->
-    <AgentPanel :open="agentPanel" :enabled="connected" :allow-preview="features.artifacts" :voice="features.voice"
-      :busy="agent?.status === 'thinking'" :answer="agent?.text" :speech="agent?.speech"
+    <AgentPanel ref="agentPanelRef" :open="agentPanel" :enabled="connected" :allow-preview="features.artifacts" :voice="features.voice"
+      :request-id="agent?.requestId" :status="agent?.status" :phase="agent?.phase" :tool-name="agent?.toolName"
+      :answer="agent?.text" :speech="agent?.speech" :on-audio="onAgentAudio" :notification="notification"
       :preview="Boolean(agent?.preview && overlay)" :artifact-message="artifactMessage"
       :rollback="features.artifacts && scenes.some(record => record.ast.id === active && record.source === 'agent')"
       @send="ask" @cancel="cancelAgent" @save="savePreview" @rollback="rollback"

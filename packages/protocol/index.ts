@@ -94,6 +94,16 @@ export const fixture = z.enum(['clear', 'window_closed', 'stale', 'unknown']);
 export type Fixture = z.infer<typeof fixture>;
 export type Presence = z.infer<typeof presence>;
 
+export const agentPhase = z.enum(['queued', 'thinking', 'tool_start', 'tool_end']);
+export const agentAudio = z.strictObject({
+  mime: z.enum(['audio/mpeg', 'audio/wav']), data: z.string().min(1).max(2_800_000),
+});
+export const agentNotification = z.strictObject({
+  id: z.string().min(1).max(80), urgency: z.enum(['low', 'normal', 'critical']),
+  title: z.string().max(120).optional(), text: z.string().max(1500), audio: agentAudio.optional(),
+  createdAt: z.number().int().positive(),
+});
+
 export const clientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('surface.hello'), surfaceId, touch: z.boolean() }),
   z.strictObject({ type: z.literal('state.resync') }),
@@ -105,7 +115,7 @@ export const clientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('debug.gap') }),
   z.strictObject({ type: z.literal('agent.input'), requestId: z.uuid(),
     text: z.string().trim().min(1).max(2000), request: z.enum(['temporary', 'preview']),
-    inputMode: z.enum(['text', 'speech']).optional() }),
+    inputMode: z.enum(['text', 'speech']).optional(), interrupt: z.boolean().optional() }),
   z.strictObject({ type: z.literal('agent.cancel'), requestId: z.uuid() }),
   z.strictObject({ type: z.literal('artifact.save'), requestId: z.uuid() }),
   z.strictObject({ type: z.literal('artifact.rollback'), sceneId, requestId: z.uuid() }),
@@ -119,6 +129,11 @@ export const serverMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('state.snapshot'), seq, values: readings, fixture }),
   z.strictObject({ type: z.literal('state.patch'), seq, values: readings }),
   z.strictObject({ type: z.literal('scene.catalog'), scenes: z.array(sceneRecord).max(24), activeSceneId: sceneId }),
+  z.strictObject({ type: z.literal('agent.status'), requestId: z.uuid(),
+    phase: agentPhase, tool: z.string().max(120).optional() }),
+  z.strictObject({ type: z.literal('agent.delta'), requestId: z.uuid(), delta: z.string().max(4000) }),
+  agentAudio.extend({ type: z.literal('agent.audio'), requestId: z.uuid(), seq }),
+  agentNotification.extend({ type: z.literal('agent.notification') }),
   z.strictObject({ type: z.literal('agent.result'), requestId: z.uuid(),
     status: z.enum(['thinking', 'succeeded', 'failed', 'cancelled']),
     text: z.string().max(3000).optional(), speech: z.string().max(500).optional(), preview: z.boolean().optional() }),

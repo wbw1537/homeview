@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { ServerMessage, Presence, SceneRecord, Reading } from '@homeview/protocol';
+import type { ClientMessage, ServerMessage, Presence, SceneRecord, Reading } from '@homeview/protocol';
 import { clientMessage } from '@homeview/protocol';
 import { z } from 'zod';
 import type { loadScenes } from './scene-registry';
@@ -10,13 +10,14 @@ import { configuredPoll } from './adapters/http';
 import type { navidrome } from './adapters/navidrome';
 import type { homeAssistant } from './adapters/homeassistant';
 import { airAttention, manualHoldMs, mediaSelection } from './attention';
-import type { Agent } from './agent';
+import type { Agent, ProactiveEvent } from './agent';
 import type { loadArtifacts } from './artifacts';
 import { parseReadOnlyScene } from './live-xml';
 
 type Scenes = Awaited<ReturnType<typeof loadScenes>>;
+type Turn = { requestId: string; controller: AbortController; socket: WebSocket; sessionId: string };
 type Surface = { id: string; activeSceneId: string; presence: Presence; temporary: SceneRecord | null;
-  turn?: { requestId: string; controller: AbortController; socket: WebSocket };
+  turn?: Turn; superseded: Set<Turn>;
   preview?: { xml: string; requestId: string };
   manualUntil: number; mediaSelected: boolean; lastPresenceAt: number;
   expiry?: ReturnType<typeof setTimeout>; sockets: Set<WebSocket> };
@@ -53,7 +54,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
 
   function send(ws: WebSocket, message: ServerMessage) {
     if (ws.readyState !== WebSocket.OPEN) return;
-    if (ws.bufferedAmount > 131_072) {
+    if (ws.bufferedAmount > 1_048_576) {
       ws.terminate();
       return;
     }
@@ -85,6 +86,30 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   function surfaceForAlert() {
     return [...surfaces.values()].filter(surface => surface.sockets.size && surface.presence !== 'absent')
       .sort((a, b) => b.lastPresenceAt - a.lastPresenceAt)[0];
+  }
+  function showAgentScene(group: Surface, scene: { xml: string; ttlSeconds?: number }, preview = false) {
+    const { ast, bindings } = parseReadOnlyScene(scene.xml);
+    if (reserved.has(ast.id) || ast.mode !== (preview ? 'pinned' : 'temporary')
+      || (!preview && catalog.some(record => record.ast.id === ast.id))) {
+      return;
+    }
+    const expiresAt = Date.now() + (preview ? 120_000 : (scene.ttlSeconds ?? 12) * 1000);
+    const record: SceneRecord = { ast: { ...ast, mode: 'temporary' }, bindings, revision: 1, source: 'agent',
+      targets: [group.id], lifecycle: { mode: 'temporary', expiresAt, dismissible: true } };
+    showTemporary(group, record);
+    return record;
+  }
+  function deliverProactive(event: ProactiveEvent) {
+    const group = surfaceForAlert();
+    if (!group) return;
+    if (event.scene) {
+      try { showAgentScene(group, event.scene); } catch { /* Text delivery is independent of scene validation. */ }
+    }
+    const { id, urgency, title, text, audio, createdAt } = event;
+    const label = (title || text).slice(0, 90);
+    if (label) broadcast(group, { type: 'attention.pill', label, expiresAt: Date.now() + 15_000 });
+    broadcast(group, { type: 'agent.notification', id, urgency, title, text, createdAt,
+      ...(integrations.speaker && group.presence !== 'absent' && { audio }) });
   }
   function updateMusic() {
     for (const group of surfaces.values()) {
@@ -133,44 +158,81 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     }
   }
 
-  async function askAgent(ws: WebSocket, id: string, sessionId: string, group: Surface,
-    message: { requestId: string; text: string; request: 'temporary' | 'preview'; inputMode?: 'text' | 'speech' }) {
-    const { requestId, text, request, inputMode = 'text' } = message;
+  function abortTurns(group: Surface) {
+    group.turn?.controller.abort();
+    for (const turn of group.superseded) turn.controller.abort();
+    group.superseded.clear();
+  }
+
+  async function askAgent(ws: WebSocket, sessionId: string, group: Surface,
+    message: Extract<ClientMessage, { type: 'agent.input' }>) {
+    const { requestId, text, request, inputMode = 'text', interrupt } = message;
     const agent = integrations.agent;
     const result = (status: 'thinking' | 'failed' | 'cancelled', text?: string) =>
       send(ws, { type: 'agent.result', requestId, status, text });
     if (!agent || (request === 'preview' && !artifacts)) return result('failed', 'Agent capability is unavailable.');
-    if (group.turn) return result('failed', 'An Agent request is already running on this Surface.');
+    const previous = group.turn;
+    if (previous?.requestId === requestId) return;
+    if (previous && !interrupt) return result('failed', 'An Agent request is already running on this Surface.');
     const controller = new AbortController();
-    group.turn = { requestId, controller, socket: ws };
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]);
+    const turn = { requestId, controller, socket: ws, sessionId };
+    group.turn = turn;
+    if (previous) {
+      send(previous.socket, { type: 'agent.result', requestId: previous.requestId, status: 'cancelled',
+        text: 'Agent request interrupted.' });
+      // The Agent needs the original HTTP stream alive to steer the same conversation.
+      if (previous.sessionId === sessionId) group.superseded.add(previous);
+      else previous.controller.abort();
+    }
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(95_000)]);
+    const current = () => group.turn === turn && !signal.aborted;
+    const forward = (message: ServerMessage) => { if (current()) send(ws, message); };
+    const preview = request === 'preview';
+    let shown: { xml: string; record: SceneRecord } | undefined;
+    function applyScene(scene: { xml: string; ttlSeconds?: number }) {
+      if (shown?.xml === scene.xml) return true;
+      const record = showAgentScene(group, scene, preview);
+      if (!record) return false;
+      shown = { xml: scene.xml, record };
+      return true;
+    }
     result('thinking');
     try {
       const state = Object.fromEntries(Object.entries(bus.values).filter(([key]) => key !== 'media.cover'));
       const replyModes: ('text' | 'speech')[] = ['text'];
-      if (inputMode === 'speech' && integrations.speaker) replyModes.push('speech');
+      if (integrations.speaker) replyModes.push('speech');
       const output = await agent({ sessionId, text, request, state,
-        originSurfaceId: id, inputMode, replyModes }, signal);
+        originSurfaceId: group.id, inputMode, replyModes, ...(interrupt && { interrupt }) }, signal, {
+        onStatus: status => forward({ type: 'agent.status', requestId, ...status }),
+        onDelta: delta => forward({ type: 'agent.delta', requestId, delta }),
+        onAudio: audio => {
+          if (integrations.speaker) forward({ type: 'agent.audio', requestId, ...audio });
+        },
+        onScene: scene => {
+          if (!current()) return;
+          try { applyScene(scene); } catch { /* A later scene or the final result can still be valid. */ }
+        },
+      });
+      if (group.turn !== turn) return;
       signal.throwIfAborted();
       if (output.scene) {
-        const { ast, bindings } = parseReadOnlyScene(output.scene.xml);
-        if (reserved.has(ast.id) || ast.mode !== (request === 'preview' ? 'pinned' : 'temporary')
-          || (request === 'temporary' && catalog.some(record => record.ast.id === ast.id))) {
-          return result('failed', 'Agent scene violates the requested scope.');
+        if (!applyScene(output.scene)) return result('failed', 'Agent scene violates the requested scope.');
+        if (preview && group.temporary === shown?.record) {
+          group.preview = { xml: output.scene.xml, requestId };
         }
-        const preview = request === 'preview';
-        const expiresAt = Date.now() + (preview ? 120_000 : (output.scene.ttlSeconds ?? 12) * 1000);
-        showTemporary(group, { ast: { ...ast, mode: 'temporary' }, bindings, revision: 1, source: 'agent',
-          targets: [id], lifecycle: { mode: 'temporary', expiresAt, dismissible: true } });
-        if (preview) group.preview = { xml: output.scene.xml, requestId };
       }
       send(ws, { type: 'agent.result', requestId, status: 'succeeded', text: output.text, speech: output.speech,
-        preview: request === 'preview' && Boolean(output.scene) });
+        preview: preview && Boolean(output.scene) && group.preview?.requestId === requestId });
     } catch {
+      if (group.turn !== turn) return;
       if (controller.signal.aborted) result('cancelled', 'Agent request cancelled.');
       else result('failed', 'Agent unavailable or returned invalid scene XML.');
     } finally {
-      if (group.turn?.requestId === requestId) group.turn = undefined;
+      group.superseded.delete(turn);
+      if (group.turn === turn) {
+        group.turn = undefined;
+        abortTurns(group);
+      }
     }
   }
 
@@ -202,7 +264,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     ws.once('close', () => {
       clearTimeout(helloDeadline);
       group?.sockets.delete(ws);
-      if (group?.turn?.socket === ws) group.turn.controller.abort();
+      if (group?.turn?.socket === ws) abortTurns(group);
     });
     ws.on('message', (data, binary) => {
       let raw: unknown;
@@ -232,6 +294,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
             surfaces.delete(idle[0]);
           }
           group = { id, activeSceneId: scenes.pinned[0]!.ast.id, presence: 'ambient', temporary: null, sockets: new Set(),
+            superseded: new Set(),
             manualUntil: 0, mediaSelected: false, lastPresenceAt: Date.now() };
           if (musicFresh && scenes.pinned.some(scene => scene.ast.id === 'music')) {
             group.activeSceneId = 'music';
@@ -288,10 +351,10 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
           send(ws, { type: 'state.patch', seq: bus.seq + 2, values: {} });
           break;
         case 'agent.input':
-          void askAgent(ws, id, browserSession ?? id, group, message);
+          void askAgent(ws, browserSession ?? id, group, message);
           break;
         case 'agent.cancel':
-          if (group.turn?.socket === ws && group.turn.requestId === message.requestId) group.turn.controller.abort();
+          if (group.turn?.socket === ws && group.turn.requestId === message.requestId) abortTurns(group);
           break;
         case 'artifact.save':
           void saveArtifact(ws, group, message.requestId);
@@ -330,6 +393,11 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     });
   }
 
+  if (integrations.agent?.subscribeEvents) {
+    const controller = new AbortController();
+    stop.push(() => controller.abort());
+    void integrations.agent.subscribeEvents(deliverProactive, controller.signal).catch(() => {});
+  }
   if (integrations.music) {
     const music = integrations.music;
     stop.push(configuredPoll(async signal => {
@@ -385,7 +453,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       clearInterval(heartbeat);
       for (const surface of surfaces.values()) {
         clearTimeout(surface.expiry);
-        surface.turn?.controller.abort();
+        abortTurns(surface);
       }
       for (const ws of wss.clients) ws.terminate();
       wss.close();

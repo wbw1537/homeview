@@ -34,6 +34,7 @@ test('uses an HTTPS Agent route and a configured conversation independent of the
     assert.equal(input.href, 'https://agent.invalid/internal/personal/v1/turn');
     assert.equal(request.redirect, 'error');
     assert.equal(new Headers(request.headers).get('authorization'), 'Bearer ' + token);
+    assert.equal(new Headers(request.headers).get('accept'), 'text/event-stream, application/json');
     const body = JSON.parse(String(request.body));
     bodies.push(body);
     assert.equal(body.sessionId, 'local-owner');
@@ -43,7 +44,8 @@ test('uses an HTTPS Agent route and a configured conversation independent of the
   const agent = await agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'https://agent.invalid/internal/personal/' });
   assert(agent);
   const state = { 'air.co2': { value: 1000, source: 'homeassistant', observedAt: Date.now() } } as const;
-  await agent({ sessionId: 'desk-main', text: 'Hello', request: 'temporary', state, inputMode: 'text' }, signal());
+  assert.deepEqual(await agent({ sessionId: 'desk-main', text: 'Hello', request: 'temporary', state, inputMode: 'text' },
+    signal(), { onDelta: () => assert.fail('Legacy JSON must not emit deltas') }), { version: 1, text: 'Test answer.' });
   const updated = await agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'https://agent.invalid/internal/personal/',
     HOMEVIEW_AGENT_TURN_CONTEXT: '1', HOMEVIEW_AGENT_SHARE_STATE: '1' });
   assert(updated);
@@ -57,6 +59,57 @@ test('uses an HTTPS Agent route and a configured conversation independent of the
   assert.equal(bodies[1]?.inputMode, 'speech');
   assert.deepEqual(bodies[1]?.replyModes, ['text', 'speech']);
   await assert.rejects(agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'http://agent.invalid/' }), /HTTPS/);
+});
+
+test('decodes fragmented SSE frames before done and validates the final Agent output', { timeout: 4000 }, async t => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const write = (frame: string) => encoder.encode(frame).forEach(byte => stream.enqueue(Uint8Array.of(byte)));
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) { stream = controller; },
+  }), { headers: { 'content-type': 'text/event-stream; charset=utf-8' } }));
+  const agent = await agentFromEnv({ HOMEVIEW_AGENT_URL: 'http://127.0.0.1:4180', HOMEVIEW_AGENT_EVENTS: '0',
+    HOMEVIEW_AGENT_TOKEN: 'example-only-internal-agent-token' });
+  assert(agent);
+  assert.equal(agent.subscribeEvents, undefined);
+  const turn = { sessionId: 'dev-preview', text: 'Hello', request: 'temporary', state: {} } as const;
+  const updates: unknown[] = [];
+  let onScene!: () => void;
+  const received = new Promise<void>(resolve => { onScene = resolve; });
+  const result = agent(turn, signal(), {
+    onStatus: status => updates.push(status),
+    onDelta: delta => updates.push(delta),
+    onAudio: audio => updates.push(audio),
+    onScene: scene => { updates.push(scene); onScene(); },
+  });
+  await Promise.resolve();
+  write('\uFEFF: keepalive\r\n\r\nevent: meta\r\ndata: {}\r\n\r\n');
+  write('event: status\r\ndata: {"phase":"tool_end","tool":"present_scene","isError":false}\r\n\r\n');
+  write('event: text_delta\r\ndata: {\r\ndata: "delta":"客厅"}\r\n\r\n');
+  write('event: audio_chunk\ndata: {"seq":0,"text":"客厅","mime":"audio/wav","data":"AA=="}\n\n');
+  const scene = { xml: '<Scene/>', ttlSeconds: 12 };
+  write('event: scene\ndata: ' + JSON.stringify(scene) + '\n\n');
+  await received;
+  assert.deepEqual(updates, [{ phase: 'tool_end', tool: 'present_scene' }, '客厅',
+    { seq: 0, mime: 'audio/wav', data: 'AA==' }, scene]);
+  const answer = { version: 1, text: '客厅', scene };
+  write('event: done\ndata: ' + JSON.stringify({
+    ...answer, turnId: '00000000-0000-4000-8000-000000000000', usage: { input: 1, output: 2, cacheRead: 0 },
+  }) + '\n\n');
+  assert.deepEqual(await result, answer);
+
+  for (const [frame, expected] of [
+    ['event: error\ndata: {"category":"model_error"}\n\n', /Agent reported a turn error/],
+    ['event: done\ndata: {"version":1,"text":"unfinished"}\n', /ended before done/],
+    ['event: done\ndata: {"version":1,"text":123}\n\n', /expected string/i],
+  ] as const) {
+    const result = agent(turn, signal());
+    const rejected = assert.rejects(result, expected);
+    await Promise.resolve();
+    write(frame);
+    stream.close();
+    await rejected;
+  }
 });
 
 test('Navidrome filters reports by account/player and proxies only an expiring observed cover', async t => {

@@ -141,10 +141,10 @@ async function main() {
     const path = (req.url ?? '').split('?')[0];
     if (req.method === 'POST' && (path === '/api/voice/transcribe' || path === '/api/voice/speech')) {
       if (!voice || !authorized(req)) { res.writeHead(403).end(); return; }
-      if (voiceInFlight >= 2) { res.writeHead(429).end(); return; }
+      if (voiceInFlight >= 4) { res.writeHead(429).end(); return; }
       voiceInFlight++;
       const controller = new AbortController();
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]);
       res.once('close', () => controller.abort());
       try {
         const type = req.headers['content-type']?.split(';')[0] ?? '';
