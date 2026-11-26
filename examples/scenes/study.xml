@@ -1,0 +1,24 @@
+<Scene id="study" label="客厅空气" mode="pinned" tone="cyan" backdrop="ambient:study">
+  <Split ratio="40:60">
+    <Stack gap="md">
+      <Text role="title">客厅空气</Text>
+      <Metric value="$air.co2" unit="ppm" label="二氧化碳 CO₂" />
+      <Text role="body" bind="$air.summary" />
+      <Stack direction="row" gap="lg">
+        <Metric value="$air.temperature" unit="°C" label="温度" />
+        <Metric value="$air.humidity" unit="%" label="相对湿度" />
+        <Metric value="$air.pm25" unit="µg/m³" label="PM₂.₅" />
+      </Stack>
+      <Text role="caption" bind="$air.updated_label" />
+    </Stack>
+    <Stack gap="md">
+      <Stack variant="glass" gap="sm">
+        <Sparkline data="$air.co2_series" label="过去 1 小时 CO₂ 趋势" />
+      </Stack>
+      <Stack variant="glass" gap="md">
+        <Slider value="$air.fan_speed" min="0" max="100" step="5" label="净化器风速" onChange="cmd:air.set_fan_speed" />
+        <ActionRow><Button label="恢复默认" onPress="cmd:air.reset_fan" /></ActionRow>
+      </Stack>
+    </Stack>
+  </Split>
+</Scene>

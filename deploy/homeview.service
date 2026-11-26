@@ -1,0 +1,28 @@
+[Unit]
+Description=HomeView Surface Runtime
+After=local-fs.target
+Before=nodedeck-kiosk.service
+
+[Service]
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/opt/homeview/current
+ExecStart=/opt/homeview/current/node /opt/homeview/current/dist/runtime.cjs
+Environment=HOMEVIEW_PORT=4173
+ExecStartPost=/bin/sh -c 'until /usr/bin/curl --max-time 1 --fail --silent --output /dev/null http://127.0.0.1:4173/healthz; do /bin/sleep 0.25; done'
+TimeoutStartSec=8s
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+<Scene id="window_hint" label="通风建议" mode="temporary" tone="amber" backdrop="ambient:study">
+  <Split ratio="40:60">
+    <Stack variant="glass" gap="sm">
+      <Metric value="$air.co2" unit="ppm" label="客厅二氧化碳" />
+    </Stack>
+    <Stack gap="sm">
+      <Text role="eyebrow">通风建议</Text>
+      <Text role="title">建议开窗换气</Text>
+      <Text role="body">客厅二氧化碳偏高，引入室外新风有助于快速回落。</Text>
+    </Stack>
+  </Split>
+</Scene>

@@ -1,0 +1,6 @@
+<Scene id="clock" label="时钟" mode="pinned" tone="neutral" backdrop="ambient:lake">
+  <Stack gap="sm">
+    <Text role="clock" bind="$clock.time" maxLines="1" />
+    <Text role="body" bind="$clock.date" />
+  </Stack>
+</Scene>
