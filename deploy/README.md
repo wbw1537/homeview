@@ -1,4 +1,9 @@
-# NodeDeck deployment
+# NodeDeck deployment templates
+
+This guide contains the initial install and pilot templates. For a homelab
+release, use the [NodeDeck operations index](https://github.com/wbw1537/My_Server/blob/main/OPERATIONS.md#nodedeck) and its
+accepted release records. The [My_Server Agent drop-in](https://github.com/wbw1537/My_Server/blob/main/services/nodedeck/homeview/agent.conf)
+includes the later voice flags and wake credential reference.
 
 Build the release on a development host with `npm ci` and `npm run build`. The build bundles all server dependencies into `dist/runtime.cjs` and copies the scene XML and browser files into `dist`. The ARM64 board can run the resulting package with an independently pinned Linux ARM64 Node.js binary. Keep the Node.js license alongside the binary.
 

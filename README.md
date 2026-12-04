@@ -1,6 +1,10 @@
 # HomeView
 
-HomeView is a local desk Surface for a 1920×1080 Chromium kiosk. P1 includes an offline-capable clock, an XML-authored living room air scene, and a short-lived ventilation note. The default readings and fan controls are simulated.
+HomeView is the Surface Runtime and Vue kiosk for Personal Agent. It owns local
+state, Live XML scenes, saved revisions, device commands and audio playback. The
+local quickstart uses fixtures by default. See the [system architecture](https://github.com/wbw1537/personal-agent/blob/codex/homeview-agent/ARCHITECTURE.md)
+for Agent, Voice Gateway and wake-service dependencies and
+[NodeDeck operations](https://github.com/wbw1537/My_Server/blob/main/OPERATIONS.md#nodedeck) for the installed feature set.
 
 ## Run locally
 
