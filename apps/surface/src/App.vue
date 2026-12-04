@@ -6,7 +6,8 @@ import Primitive from './Primitive.vue';
 import { useSurface } from './connection';
 
 const { id, connected, airSource, pill, presence, active, scenes, temporary, readings, fixture, command, recovered,
-  send, setOffline, setLatency, invoke, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent,
+  send, setOffline, setLatency, invoke, features, agent, artifactMessage, ask, rollback, cancelAgent,
+  a2uiOverlay, a2uiPending, a2uiError, dismissA2ui,
   notification, dismissNotification, voiceState, onAgentAudio } = useSurface();
 
 const query = new URLSearchParams(location.search);
@@ -42,6 +43,15 @@ const scene = computed(() => scenes.value.find(record => record.ast.id === activ
 const overlayRecord = computed(() => temporary.value?.lifecycle.mode === 'temporary'
   && temporary.value.lifecycle.expiresAt > now.value ? temporary.value : null);
 const overlay = computed(() => overlayRecord.value?.ast ?? null);
+const a2uiCard = computed(() => overlay.value ? undefined : a2uiOverlay.value);
+const a2uiClose = ref<HTMLButtonElement>();
+const showingA2ui = computed(() => Boolean(a2uiCard.value));
+watch(showingA2ui, showing => { if (showing) a2uiClose.value?.focus({ preventScroll: true }); }, { flush: 'post' });
+function dismissOnEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || !a2uiCard.value) return;
+  event.preventDefault();
+  dismissA2ui();
+}
 const overlayTtlStart = ref(0);
 watch(overlayRecord, record => {
   overlayTtlStart.value = record ? Date.now() : 0;
@@ -145,8 +155,12 @@ let ticker: ReturnType<typeof setInterval>;
 onMounted(() => {
   now.value = Date.now();
   ticker = setInterval(() => { now.value = Date.now(); }, 1000);
+  window.addEventListener('keydown', dismissOnEscape);
 });
-onUnmounted(() => clearInterval(ticker));
+onUnmounted(() => {
+  clearInterval(ticker);
+  window.removeEventListener('keydown', dismissOnEscape);
+});
 
 /* Direction-aware scene transition tracking */
 const slideDir = ref<'next' | 'prev'>('next');
@@ -170,11 +184,16 @@ const overlayDragging = ref(false);
 let pointer: { id: number; x: number; y: number } | undefined;
 
 function pointerDown(event: PointerEvent) {
+  if (showingA2ui.value || (event.target as Element).closest('.overlay-sheet, hv-a2ui-surface')) return;
+  beginDrag(event);
+}
+function beginDrag(event: PointerEvent) {
   if (!event.isPrimary || (event.target as HTMLElement).closest('button, input, select, textarea, label, [role="slider"], .drawer')) return;
   pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
 }
 function pointerMove(event: PointerEvent) {
   if (pointer?.id !== event.pointerId) return;
+  if (showingA2ui.value) { pointerCancel(); return; }
   const dx = event.clientX - pointer.x;
   const dy = event.clientY - pointer.y;
   if (overlay.value) {
@@ -191,6 +210,7 @@ function pointerMove(event: PointerEvent) {
 }
 function pointerUp(event: PointerEvent) {
   if (pointer?.id !== event.pointerId) return;
+  if (showingA2ui.value) { pointerCancel(); return; }
   const x = event.clientX - pointer.x;
   const y = event.clientY - pointer.y;
   pointer = undefined;
@@ -242,7 +262,8 @@ function selectScene(sceneId: string) {
     'theme-' + theme,
     'presence-' + presence,
     'tone-' + effectiveTone,
-    { 'is-dragging': isDragging, 'has-overlay': Boolean(overlay), 'has-voice': voiceActive, 'has-top-pill': Boolean(topPill) },
+    { 'is-dragging': isDragging, 'has-overlay': Boolean(overlay || a2uiCard), 'a2ui-open': showingA2ui,
+      'has-voice': voiceActive, 'has-top-pill': Boolean(topPill) },
   ]" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerCancel">
 
     <div class="backdrop-stack" aria-hidden="true">
@@ -284,7 +305,7 @@ function selectScene(sceneId: string) {
     </Transition>
 
     <!-- Underlying Full-Bleed Stage -->
-    <div class="stage-wrapper">
+    <div class="stage-wrapper" :inert="showingA2ui">
       <!-- Top-Right Background Activity / Music Micro-Pill -->
       <Transition name="pill">
         <button v-if="topPill && connected && !notification" type="button" class="top-pill"
@@ -380,14 +401,15 @@ function selectScene(sceneId: string) {
       </nav>
     </div>
 
-    <!-- Depth-Receding Liquid Glass Temporary / Preview Overlay -->
+    <!-- Local temporary window hint and Agent overlay share the sheet layout. -->
     <Transition name="fade">
       <div v-if="overlay" class="overlay-scrim" @click="send({ type: 'surface.gesture', action: 'dismiss' })"></div>
+      <div v-else-if="a2uiCard" class="overlay-scrim" @click="dismissA2ui"></div>
     </Transition>
     <Transition name="sheet">
       <aside v-if="overlay" class="overlay-sheet" :class="{ 'sheet-dragging': overlayDragging }"
         :style="overlayDragY ? { transform: `translate3d(-50%, ${overlayDragY}px, 0)`, opacity: Math.max(0.35, 1 - overlayDragY / 260) } : undefined"
-        aria-label="临时卡片">
+        aria-label="临时卡片" @pointerdown="beginDrag">
         <div class="ttl-bar" :style="{ width: overlayTtlPct + '%' }"></div>
         <div v-if="hasTouch" class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-top">
@@ -404,23 +426,30 @@ function selectScene(sceneId: string) {
         <div class="overlay-body">
           <Primitive v-for="(node, index) in overlay.children" :key="overlay.id + '-' + index"
             v-bind="{ node, readings, now, clock, busy, commandReceipt: commandLabel }" @command="invoke" />
-          <div v-if="agent?.preview" class="sheet-footer-actions">
-            <button type="button" class="scene-button primary" :disabled="!connected || agent.status === 'thinking'"
-              @click="savePreview">保存为常驻场景</button>
-            <button type="button" class="scene-button"
-              @click="send({ type: 'surface.gesture', action: 'dismiss' })">知道了</button>
-          </div>
+        </div>
+      </aside>
+      <aside v-else-if="a2uiCard" class="overlay-sheet a2ui-sheet" role="dialog" aria-label="助手卡片">
+        <div class="sheet-top">
+          <span class="sheet-meta">
+            助手
+            <span v-if="a2uiPending" role="status">正在更新…</span>
+            <span v-else-if="a2uiError" role="status">{{ a2uiError }}</span>
+          </span>
+          <button ref="a2uiClose" type="button" class="sheet-close" aria-label="关闭卡片" @click="dismissA2ui">×</button>
+        </div>
+        <div class="overlay-body" :aria-busy="a2uiPending">
+          <hv-a2ui-surface data-theme="homeview" :surface.prop="a2uiCard"></hv-a2ui-surface>
         </div>
       </aside>
     </Transition>
 
     <!-- Ambient Voice Layer + Collapsible Ask Drawer -->
-    <AgentPanel ref="agentPanelRef" :open="agentPanel" :enabled="connected" :allow-preview="features.artifacts" :voice="features.voice"
+    <AgentPanel ref="agentPanelRef" :open="agentPanel" :enabled="connected" :voice="features.voice"
       :request-id="agent?.requestId" :status="agent?.status" :phase="agent?.phase" :tool-name="agent?.toolName"
       :answer="agent?.text" :speech="agent?.speech" :on-audio="onAgentAudio" :notification="notification" :wake-state="voiceState"
-      :preview="Boolean(agent?.preview && overlay)" :artifact-message="artifactMessage"
+      :artifact-message="artifactMessage"
       :rollback="features.artifacts && scenes.some(record => record.ast.id === active && record.source === 'agent')"
-      @send="ask" @cancel="cancelAgent" @save="savePreview" @rollback="rollback"
+      @send="ask" @cancel="cancelAgent" @rollback="rollback"
       @voice-active="voiceActive = $event"
       @playback-change="(active, requestId) => send({ type: 'voice.playback', active, ...(requestId && { requestId }) })" />
 

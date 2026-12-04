@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "composite": true,
+    "emitDeclarationOnly": true,
+    "paths": {
+      "@a2ui/web_core": ["./node_modules/@a2ui/web_core/src/index.d.ts"],
+      "@a2ui/web_core/*": ["./node_modules/@a2ui/web_core/src/*/index.d.ts"]
+    },
+    "rootDir": "../homeview-agent/packages/a2ui-kit/src",
+    "outDir": "node_modules/.cache/homeview/a2ui-kit",
+    "tsBuildInfoFile": "node_modules/.cache/homeview/a2ui-kit/tsconfig.tsbuildinfo"
+  },
+  "include": ["../homeview-agent/packages/a2ui-kit/src"]
+}

@@ -18,7 +18,7 @@ The venue is one local process on either Fedora or NodeDeck. It uses closed appl
 
 ## Optional integrations
 
-The welcome advertises the Agent, artifact, and voice features. Navidrome and
+The welcome advertises the Agent, saved-scene rollback, and voice features. Navidrome and
 Home Assistant publish namespaced typed readings with sources and timestamps.
 The shell can show a transient `attention.pill`. A `scene.catalog` replaces
 the pinned catalog and includes the current Surface's selection.
@@ -29,7 +29,7 @@ transcribed speech through `inputMode` and supersede an active request with
 conversation and delivery modes. Local provider state travels to a remote
 Agent only when explicitly enabled.
 
-HomeView requests SSE from the Agent's `POST /v1/turn` and accepts legacy JSON
+HomeView requests SSE from the Agent's `POST /v1/turn` and accepts JSON
 responses. For a streamed turn, the runtime forwards `agent.status`,
 `agent.delta` and, when speaker output is enabled, `agent.audio` to the
 requesting connection. Each message carries the turn's request UUID. Audio
@@ -39,18 +39,40 @@ playback or cancellation. A turn can skip missing audio sequence numbers once
 the final `agent.result` arrives. That result carries the terminal status, text,
 and optional speech.
 
-The runtime validates each new scene through the read-only Live XML parser
-before publication. A streamed scene appears as soon as it passes validation.
-An approved pinned preview is temporarily visible only on the requesting
-Surface and is eligible to save after the turn succeeds. `artifact.save`
-identifies the preview by its request UUID, and `artifact.rollback` identifies
-the active saved scene. Changes are written atomically before the catalog is
-updated.
+## Agent A2UI overlays
+
+Personal Agent emits official A2UI v1.0 messages from the basic catalog.
+`event: a2ui` carries incremental `{ messages }` batches during a turn.
+`done.a2ui` is the authoritative message list for that turn. JSON replies
+can carry the same `a2ui` array. HomeView checks envelopes, JSON depth and size
+before relaying them. The browser uses the shared `@homeview/a2ui-kit` for
+component validation, rendering and local form bindings. Image and media
+sources follow the kiosk's same-origin Content Security Policy.
+
+- Runtime → Surface `a2ui.upsert` carries `surfaceId`, a cumulative `messages`
+  array, an epoch-millisecond `expiresAt`, and `dismissible: true`. The log
+  starts with `createSurface` and includes accepted updates for the active
+  overlay. HomeView bounds it to 256 messages and 256 KiB of UTF-8 JSON and
+  replays it after the welcome and state snapshot on reconnect.
+- Surface → Runtime `a2ui.action` carries a turn `requestId`, an `a2uiAction`
+  envelope with `version: "1.0"`, and optional non-empty `text`. The action
+  includes `name`, `surfaceId`, `sourceComponentId`, an ISO 8601 `timestamp`,
+  and optional `context` (up to 8 KiB of UTF-8 JSON) and `userMessage`. The
+  runtime accepts actions for the current overlay and sends a text-mode
+  foreground turn using the group's ID as `originSurfaceId`. Updates are
+  broadcast to the group and the requesting connection receives the turn receipt.
+- `a2ui.dismiss` travels in either direction with an optional `surfaceId`.
+  Closing the sheet, expiry, or an Agent `deleteSurface` clears the group
+  overlay. The runtime refreshes its 60-second TTL on streamed updates and
+  accepted actions. A dismissed or expired card stays closed for the remainder
+  of its in-flight turn.
+
+The selected pinned scene stays in place beneath the Agent sheet. The local
+`window_hint` still uses `scene.upsert` and `scene.dismiss`. Previously saved
+pinned XML can still be loaded and rolled back with `artifact.rollback`.
 
 The Agent's proactive event stream routes `attention.pill` and
 `agent.notification` to the connected, present Surface with the most recent
 presence update. The notification includes its urgency and creation time,
-and can carry audio on a speaker-enabled Surface. Optional scenes use the same
-read-only parser, must be temporary, and cannot reuse reserved or catalog
-scene IDs. A rejected scene leaves the text notification available. The
-browser clears the notification after 15 seconds or when the user dismisses it.
+and can carry audio on a speaker-enabled Surface. The browser clears the
+notification after 15 seconds or when the user dismisses it.

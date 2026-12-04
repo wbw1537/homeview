@@ -29,14 +29,14 @@ For the planned separate Debian service, use a trusted private HTTPS base
 as `HOMEVIEW_AGENT_URL`. HomeView appends `/v1/turn`, preserving any path
 prefix. Remote HTTP is rejected. Keep the shared bearer in the server
 credential store. Optionally set `HOMEVIEW_AGENT_SESSION_ID` to the operator's
-stable conversation ID. The client still sends previews and temporary Scenes
-only to the requesting Surface.
+stable conversation ID. A2UI overlays and updates are scoped to the requesting
+Surface group.
 
 HTTPS Agent requests omit local provider readings by default. Set
 `HOMEVIEW_AGENT_SHARE_STATE=1` only for an approved remote data path. Set
-`HOMEVIEW_AGENT_TURN_CONTEXT=1` when the remote Agent supports origin and
-delivery fields. The legacy loopback fixture can continue on the original
-turn schema. HomeView requests SSE and accepts JSON turn responses.
+`HOMEVIEW_AGENT_TURN_CONTEXT=1` to explicitly send input and reply modes for
+ordinary turns. HomeView always supplies the originating Surface ID and
+requests SSE with JSON as a fallback.
 
 HomeView also connects to `GET /v1/events/stream` when an Agent URL is
 configured. The server reuses the Agent bearer and resumes with
@@ -44,13 +44,10 @@ configured. The server reuses the Agent bearer and resumes with
 subscription. An Agent that returns 404 for this path remains available for
 interactive turns.
 
-Set `HOMEVIEW_ARTIFACT_DIR` to an absolute directory dedicated to a single
-HomeView process to enable pinned previews. **Preview pinned scene** creates a
-temporary preview. **Save and pin** commits a read-only XML revision and
-selects it on the current Surface. **Roll back current scene** selects the
-previous revision or unpins the first revision. One file keeps up to eight
-scenes and eight revisions each. On restart the catalog restores those saved
-scenes, while a fresh Surface begins at its default scene.
+Ask the Agent for a card to open an interactive A2UI overlay. For installations
+with previously saved pinned XML, `HOMEVIEW_ARTIFACT_DIR` still points to that
+history. **Roll back current scene** selects the previous revision or unpins
+the first revision.
 
 ## Browser audio
 
@@ -89,8 +86,7 @@ processes. Start the Agent with `HOMEVIEW_AGENT_MODE=fixture` and start the
 voice fixture with `node tests/voice-fixture.mjs` from HomeView. In the shell
 running Playwright, set `HOMEVIEW_AGENT_URL=http://127.0.0.1:4180`,
 `HOMEVIEW_VOICE_URL=http://127.0.0.1:4181/v1`, the three audio model/voice
-variables to fixture values, and `HOMEVIEW_ARTIFACT_DIR` to an empty
-temporary directory. Run `npm run test:browser`. Playwright launches the
+variables to fixture values. Run `npm run test:browser`. Playwright launches the
 Surface Runtime on 4174 and uses Chromium's fake audio input.
 
 For a systemd deployment, the server can also read

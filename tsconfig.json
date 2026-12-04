@@ -3,6 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
@@ -11,7 +12,12 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client"],
     "baseUrl": ".",
-    "paths": {"@homeview/protocol": ["packages/protocol/index.ts"]}
+    "paths": {
+      "@homeview/protocol": ["packages/protocol/index.ts"],
+      "@homeview/a2ui-kit": ["../homeview-agent/packages/a2ui-kit/src/index.ts"],
+      "@homeview/a2ui-kit/styles.css": ["../homeview-agent/packages/a2ui-kit/src/styles.css"]
+    }
   },
-  "include": ["apps", "packages", "tests", "vite.config.ts", "playwright.config.ts"]
+  "include": ["apps", "packages", "tests", "vite.config.ts", "playwright.config.ts"],
+  "references": [{ "path": "./tsconfig.a2ui-kit.json" }]
 }

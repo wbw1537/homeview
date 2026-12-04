@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ClientMessage, ServerMessage, Presence, SceneRecord, Reading } from '@homeview/protocol';
-import { clientMessage } from '@homeview/protocol';
+import { a2uiMessages, clientMessage } from '@homeview/protocol';
 import { z } from 'zod';
 import type { loadScenes } from './scene-registry';
 import { StateBus } from './state';
@@ -12,13 +12,13 @@ import type { homeAssistant } from './adapters/homeassistant';
 import { airAttention, manualHoldMs, mediaSelection } from './attention';
 import type { Agent, ProactiveEvent } from './agent';
 import type { loadArtifacts } from './artifacts';
-import { parseReadOnlyScene } from './live-xml';
 
 type Scenes = Awaited<ReturnType<typeof loadScenes>>;
-type Turn = { requestId: string; controller: AbortController; socket?: WebSocket; sessionId: string };
+type Turn = { requestId: string; controller: AbortController; socket?: WebSocket; sessionId: string; overlayDismissed?: boolean };
+type Overlay = Extract<ServerMessage, { type: 'a2ui.upsert' }>;
 type Surface = { id: string; activeSceneId: string; presence: Presence; temporary: SceneRecord | null;
   turn?: Turn; superseded: Set<Turn>;
-  preview?: { xml: string; requestId: string };
+  overlay?: Overlay; overlayExpiry?: ReturnType<typeof setTimeout>;
   manualUntil: number; mediaSelected: boolean; lastPresenceAt: number;
   expiry?: ReturnType<typeof setTimeout>; sockets: Set<WebSocket> };
 type CommandEvent = { surfaceId: string; requestId: string; command: string;
@@ -27,6 +27,7 @@ type CommandEvent = { surfaceId: string; requestId: string; command: string;
 const fanPayload = z.strictObject({ value: z.number().int().min(0).max(100).multipleOf(5) });
 const emptyPayload = z.strictObject({}).optional();
 const temporaryTtl = 12_000;
+const overlayTtl = 60_000;
 
 type Integrations = {
   music?: ReturnType<typeof navidrome>;
@@ -44,7 +45,6 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   let musicFresh = false;
   const stop: (() => void)[] = [];
   const artifacts = integrations.artifacts;
-  const reserved = new Set([...scenes.pinned.map(scene => scene.ast.id), scenes.windowScene.ast.id]);
   let catalog = [...scenes.pinned, ...(artifacts?.list() ?? [])];
   const surfaces = new Map<string, Surface>();
   const commandEvents = new Map<string, CommandEvent & { error?: string }>();
@@ -88,7 +88,6 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   function showTemporary(group: Surface, record: SceneRecord) {
     if (record.lifecycle.mode !== 'temporary') return;
     clearTimeout(group.expiry);
-    group.preview = undefined;
     group.temporary = record;
     broadcast(group, { type: 'scene.upsert', scene: record });
     group.expiry = setTimeout(() => dismiss(group), Math.max(0, record.lifecycle.expiresAt - Date.now()));
@@ -106,24 +105,70 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       ?? [...surfaces.values()].filter(surface => surface.sockets.size)
         .sort((a, b) => b.lastPresenceAt - a.lastPresenceAt)[0];
   }
-  function showAgentScene(group: Surface, scene: { xml: string; ttlSeconds?: number }, preview = false) {
-    const { ast, bindings } = parseReadOnlyScene(scene.xml);
-    if (reserved.has(ast.id) || ast.mode !== (preview ? 'pinned' : 'temporary')
-      || (!preview && catalog.some(record => record.ast.id === ast.id))) {
+  function clearOverlay(group: Surface) {
+    const overlay = group.overlay;
+    if (!overlay) return;
+    clearTimeout(group.overlayExpiry);
+    group.overlayExpiry = undefined;
+    group.overlay = undefined;
+    broadcast(group, { type: 'a2ui.dismiss', surfaceId: overlay.surfaceId });
+  }
+  function dismissOverlay(group: Surface, surfaceId?: string) {
+    if (!group.overlay || (surfaceId !== undefined && surfaceId !== group.overlay.surfaceId)) return;
+    if (group.turn) group.turn.overlayDismissed = true;
+    clearOverlay(group);
+  }
+  function activeOverlay(group: Surface) {
+    if (group.overlay && group.overlay.expiresAt <= Date.now()) dismissOverlay(group);
+    return group.overlay;
+  }
+  function publishOverlay(group: Surface, surfaceId: string, messages: Overlay['messages']) {
+    clearTimeout(group.overlayExpiry);
+    group.overlay = { type: 'a2ui.upsert', surfaceId, messages, expiresAt: Date.now() + overlayTtl, dismissible: true };
+    group.overlayExpiry = setTimeout(() => dismissOverlay(group), overlayTtl).unref();
+    broadcast(group, group.overlay);
+  }
+  function applyA2ui(group: Surface, input: unknown, base: Overlay | undefined, final: boolean) {
+    const batch = a2uiMessages.safeParse(input);
+    if (!batch.success) return;
+    let surfaceId = base?.surfaceId;
+    let messages = [...(base?.messages ?? [])];
+    let changed = false;
+    let deletedActive = false;
+    for (const message of batch.data) {
+      if ('createSurface' in message) {
+        surfaceId = message.createSurface.surfaceId;
+        messages = [message];
+        changed = true;
+      } else if ('deleteSurface' in message) {
+        deletedActive ||= message.deleteSurface.surfaceId === group.overlay?.surfaceId;
+        if (message.deleteSurface.surfaceId === surfaceId) {
+          surfaceId = undefined;
+          messages = [];
+          changed = true;
+        }
+      } else {
+        const update = 'updateComponents' in message ? message.updateComponents : message.updateDataModel;
+        if (update.surfaceId === surfaceId) {
+          messages.push(message);
+          changed = true;
+        }
+      }
+    }
+    if (!final && !changed) return;
+    if (!surfaceId) {
+      clearOverlay(group);
       return;
     }
-    const expiresAt = Date.now() + (preview ? 120_000 : (scene.ttlSeconds ?? 12) * 1000);
-    const record: SceneRecord = { ast: { ...ast, mode: 'temporary' }, bindings, revision: 1, source: 'agent',
-      targets: [group.id], lifecycle: { mode: 'temporary', expiresAt, dismissible: true } };
-    showTemporary(group, record);
-    return record;
+    if (final && group.overlay?.surfaceId === surfaceId
+      && JSON.stringify(messages) === JSON.stringify(group.overlay.messages)) return;
+    if (!a2uiMessages.safeParse(messages).success) return;
+    if (deletedActive) clearOverlay(group);
+    publishOverlay(group, surfaceId, messages);
   }
   function deliverProactive(event: ProactiveEvent) {
     const group = surfaceForAlert();
     if (!group) return;
-    if (event.scene) {
-      try { showAgentScene(group, event.scene); } catch { /* Text delivery is independent of scene validation. */ }
-    }
     const { id, urgency, title, text, audio, createdAt } = event;
     const label = (title || text).slice(0, 90);
     if (label) broadcast(group, { type: 'attention.pill', label, expiresAt: Date.now() + 15_000 });
@@ -143,7 +188,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     const group = surfaceForAlert();
     if (!checkAirAttention(typeof co2?.value === 'number' && (co2.expiresAt ?? 0) > now ? co2.value : undefined, now)) return;
     if (!group) return;
-    if (group.manualUntil > now || group.temporary) {
+    if (group.manualUntil > now || group.temporary || activeOverlay(group)) {
       broadcast(group, { type: 'attention.pill', label: 'CO₂ is elevated', expiresAt: now + temporaryTtl });
     } else windowNote(group.id, group);
   }
@@ -151,7 +196,6 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     if (!group.temporary) return;
     const sceneId = group.temporary.ast.id;
     group.temporary = null;
-    group.preview = undefined;
     clearTimeout(group.expiry);
     group.expiry = undefined;
     broadcast(group, { type: 'scene.dismiss', sceneId });
@@ -164,13 +208,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     }
     return true;
   }
-  function updateCatalog(target?: Surface, selected?: string) {
+  function updateCatalog() {
     catalog = [...scenes.pinned, ...(artifacts?.list() ?? [])];
-    if (target && selected && catalog.some(record => record.ast.id === selected)) {
-      target.activeSceneId = selected;
-      target.manualUntil = Date.now() + manualHoldMs;
-      target.mediaSelected = false;
-    }
     for (const group of surfaces.values()) {
       if (!catalog.some(record => record.ast.id === group.activeSceneId)) group.activeSceneId = 'clock';
       broadcast(group, { type: 'scene.catalog', scenes: catalog, activeSceneId: group.activeSceneId });
@@ -184,18 +223,23 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   }
 
   async function askAgent(ws: WebSocket | undefined, sessionId: string, group: Surface,
-    message: Extract<ClientMessage, { type: 'agent.input' }>) {
-    const { requestId, text, request, inputMode = 'text', interrupt } = message;
+    message: Extract<ClientMessage, { type: 'agent.input' | 'a2ui.action' }>) {
+    const { requestId } = message;
+    const action = message.type === 'a2ui.action' ? message.a2uiAction : undefined;
+    const inputMode = (message.type === 'agent.input' && message.inputMode) || 'text';
+    const interrupt = message.type === 'a2ui.action' ? Boolean(group.turn) : message.interrupt;
     const agent = integrations.agent;
     const deliver = (payload: ServerMessage) => { if (ws) send(ws, payload); else broadcast(group, payload); };
     const result = (status: 'thinking' | 'failed' | 'cancelled', text?: string) =>
       deliver({ type: 'agent.result', requestId, status, text });
-    if (!agent || (request === 'preview' && !artifacts)) return result('failed', 'Agent capability is unavailable.');
+    if (!agent) return result('failed', 'Agent capability is unavailable.');
+    const base = activeOverlay(group);
+    if (action && (!base || action.action.surfaceId !== base.surfaceId)) return result('failed', 'This card has expired.');
     const previous = group.turn;
     if (previous?.requestId === requestId) return;
     if (previous && !interrupt) return result('failed', 'An Agent request is already running on this Surface.');
     const controller = new AbortController();
-    const turn = { requestId, controller, socket: ws, sessionId };
+    const turn: Turn = { requestId, controller, socket: ws, sessionId };
     group.turn = turn;
     if (previous) {
       const cancelMsg: ServerMessage = { type: 'agent.result', requestId: previous.requestId, status: 'cancelled',
@@ -209,21 +253,21 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(95_000)]);
     const current = () => group.turn === turn && !signal.aborted;
     const forward = (message: ServerMessage) => { if (current()) deliver(message); };
-    const preview = request === 'preview';
-    let shown: { xml: string; record: SceneRecord } | undefined;
-    function applyScene(scene: { xml: string; ttlSeconds?: number }) {
-      if (shown?.xml === scene.xml) return true;
-      const record = showAgentScene(group, scene, preview);
-      if (!record) return false;
-      shown = { xml: scene.xml, record };
-      return true;
+    function forwardA2ui(messages: unknown, final = false) {
+      if (!current()) return;
+      const live = activeOverlay(group);
+      // The terminal batch replaces this turn's live updates while keeping the previous turn's log.
+      if (!turn.overlayDismissed) applyA2ui(group, messages, final ? base : live, final);
     }
+    if (action && base) publishOverlay(group, base.surfaceId, base.messages);
     result('thinking');
     try {
       const state = Object.fromEntries(Object.entries(bus.values).filter(([key]) => key !== 'media.cover'));
       const replyModes: ('text' | 'speech')[] = ['text'];
-      if (integrations.speaker) replyModes.push('speech');
-      const output = await agent({ sessionId, text, request, state,
+      if (integrations.speaker && !action) replyModes.push('speech');
+      const input = message.type === 'a2ui.action'
+        ? { text: message.text, a2uiAction: message.a2uiAction } : { text: message.text };
+      const output = await agent({ sessionId, ...input, request: 'temporary', state,
         originSurfaceId: group.id, inputMode, replyModes, ...(interrupt && { interrupt }) }, signal, {
         onStatus: status => forward({ type: 'agent.status', requestId, ...status }),
         onDelta: delta => forward({ type: 'agent.delta', requestId, delta }),
@@ -232,21 +276,12 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
           if (vt) vt.sawAudio = true;
           if (integrations.speaker) forward({ type: 'agent.audio', requestId, ...audio });
         },
-        onScene: scene => {
-          if (!current()) return;
-          try { applyScene(scene); } catch { /* A later scene or the final result can still be valid. */ }
-        },
+        onA2ui: forwardA2ui,
       });
       if (group.turn !== turn) return;
       signal.throwIfAborted();
-      if (output.scene) {
-        if (!applyScene(output.scene)) return result('failed', 'Agent scene violates the requested scope.');
-        if (preview && group.temporary === shown?.record) {
-          group.preview = { xml: output.scene.xml, requestId };
-        }
-      }
-      deliver({ type: 'agent.result', requestId, status: 'succeeded', text: output.text, speech: output.speech,
-        preview: preview && Boolean(output.scene) && group.preview?.requestId === requestId });
+      if (output.a2ui) forwardA2ui(output.a2ui, true);
+      deliver({ type: 'agent.result', requestId, status: 'succeeded', text: output.text, speech: output.speech });
       const vt = voiceTurns.get(requestId);
       if (vt) {
         vt.finished = true;
@@ -261,30 +296,13 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       if (vt) { clearTimeout(vt.fallback); voiceTurns.delete(requestId); }
       if (group.turn !== turn) return;
       if (controller.signal.aborted) result('cancelled', 'Agent request cancelled.');
-      else result('failed', 'Agent unavailable or returned invalid scene XML.');
+      else result('failed', 'Agent unavailable or returned an invalid response.');
     } finally {
       group.superseded.delete(turn);
       if (group.turn === turn) {
         group.turn = undefined;
         abortTurns(group);
       }
-    }
-  }
-
-  async function saveArtifact(ws: WebSocket, group: Surface, requestId: string) {
-    const candidate = group.preview;
-    const reply = (ok: boolean, text: string) => send(ws, { type: 'artifact.result', requestId, ok, text });
-    if (!artifacts || !candidate || candidate.requestId !== requestId) return reply(false, 'Preview expired.');
-    const shown = group.temporary;
-    group.preview = undefined;
-    try {
-      await artifacts.save(candidate.xml);
-      updateCatalog(group, parseReadOnlyScene(candidate.xml).ast.id);
-      if (group.temporary === shown) dismiss(group);
-      reply(true, 'Scene saved and pinned.');
-    } catch {
-      if (group.temporary === shown) group.preview = candidate;
-      reply(false, 'Scene could not be saved.');
     }
   }
 
@@ -323,8 +341,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
         group = surfaces.get(surfaceKey);
         if (!group) {
           if (surfaces.size >= 32) {
-            // Reclaim an idle preview before refusing a new Surface.
-            const idle = [...surfaces].find(([, surface]) => !surface.sockets.size && !surface.temporary);
+            // Keep unexpired overlays available for reconnects.
+            const idle = [...surfaces].find(([, surface]) => !surface.sockets.size && !surface.temporary && !activeOverlay(surface));
             if (!idle) return ws.close(1013, 'surface capacity');
             surfaces.delete(idle[0]);
           }
@@ -338,11 +356,13 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
           surfaces.set(surfaceKey, group);
         }
         clearTimeout(helloDeadline);
+        const overlay = activeOverlay(group);
         group.sockets.add(ws);
         send(ws, { type: 'surface.welcome', surfaceId: id, scenes: catalog,
           agent: Boolean(integrations.agent), artifacts: Boolean(artifacts), voice: Boolean(integrations.voice),
           airSource, activeSceneId: group.activeSceneId, stateSeq: bus.seq, presence: group.presence, temporary: group.temporary });
         snapshot(ws);
+        if (overlay) send(ws, overlay);
         return;
       }
       if (!group || !id || !surfaceKey) return ws.close(1008, 'hello required');
@@ -386,6 +406,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
           send(ws, { type: 'state.patch', seq: bus.seq + 2, values: {} });
           break;
         case 'agent.input':
+        case 'a2ui.action':
           void askAgent(ws, browserSession ?? id, group, message);
           break;
         case 'agent.cancel':
@@ -393,8 +414,8 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
             abortTurns(group);
           }
           break;
-        case 'artifact.save':
-          void saveArtifact(ws, group, message.requestId);
+        case 'a2ui.dismiss':
+          dismissOverlay(group, message.surfaceId);
           break;
         case 'artifact.rollback':
           if (artifacts && group.activeSceneId === message.sceneId) {
@@ -559,6 +580,7 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
       clearInterval(heartbeat);
       for (const surface of surfaces.values()) {
         clearTimeout(surface.expiry);
+        clearTimeout(surface.overlayExpiry);
         abortTurns(surface);
       }
       for (const ws of wss.clients) ws.terminate();

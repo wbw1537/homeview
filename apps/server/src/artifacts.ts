@@ -70,21 +70,6 @@ export async function loadArtifacts(directory: string | undefined, reserved: Set
           targets: [], source: 'agent', lifecycle: { mode: 'pinned' } }] : [];
       });
     },
-    save(xml: string) {
-      const { ast } = parseReadOnlyScene(xml);
-      if (ast.mode !== 'pinned' || reserved.has(ast.id)) throw new Error('Scene cannot be pinned');
-      return transact(entries => {
-        let entry = entries.find(item => item.id === ast.id);
-        if (!entry) {
-          if (entries.length >= 8) throw new Error('Artifact capacity reached');
-          entry = { id: ast.id, active: 0, revisions: [] };
-          entries.push(entry);
-        }
-        const number = (entry.revisions.at(-1)?.number ?? 0) + 1;
-        entry.revisions = [...entry.revisions.slice(-7), { number, xml }];
-        entry.active = number;
-      });
-    },
     rollback(id: string) {
       return transact(entries => {
         const entry = entries.find(item => item.id === id && item.active);

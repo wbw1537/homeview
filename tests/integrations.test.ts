@@ -16,6 +16,7 @@ import { parseReadOnlyScene } from '../apps/server/src/live-xml';
 import { StateBus } from '../apps/server/src/state';
 import { serviceCredential } from '../apps/server/src/credentials';
 import { voiceFromEnv } from '../apps/server/src/voice';
+import { cardAction, createCard, updateCard } from './a2ui-fixture';
 
 async function stub(handler: RequestListener) {
   const server = createServer(handler);
@@ -38,7 +39,7 @@ test('uses an HTTPS Agent route and a configured conversation independent of the
     const body = JSON.parse(String(request.body));
     bodies.push(body);
     assert.equal(body.sessionId, 'local-owner');
-    return Response.json({ version: 1, text: 'Test answer.' });
+    return Response.json({ version: 1, text: 'Test answer.', ...(body.a2uiAction && { a2ui: [createCard('controls')] }) });
   });
   const config = { HOMEVIEW_AGENT_TOKEN: token, HOMEVIEW_AGENT_SESSION_ID: 'local-owner' };
   const agent = await agentFromEnv({ ...config, HOMEVIEW_AGENT_URL: 'https://agent.invalid/internal/personal/' });
@@ -51,7 +52,14 @@ test('uses an HTTPS Agent route and a configured conversation independent of the
   assert(updated);
   await updated({ sessionId: 'dev-preview', text: 'Follow up', request: 'temporary', state,
     originSurfaceId: 'dev-preview', inputMode: 'speech', replyModes: ['text', 'speech'] }, signal());
-  assert.equal(fetch.mock.callCount(), 2);
+  const a2uiAction = cardAction('controls');
+  assert.deepEqual(await agent({ sessionId: 'desk-main', request: 'temporary', state, originSurfaceId: 'desk-main',
+    replyModes: ['text'], a2uiAction }, signal()), { version: 1, text: 'Test answer.', a2ui: [createCard('controls')] });
+  assert.equal(fetch.mock.callCount(), 3);
+  assert.deepEqual(bodies[2]?.a2uiAction, a2uiAction);
+  assert.equal(bodies[2]?.text, undefined);
+  assert.equal(bodies[2]?.originSurfaceId, 'desk-main');
+  assert.deepEqual(bodies[2]?.replyModes, ['text']);
   assert.deepEqual(bodies[0]?.state, {});
   assert.equal(bodies[0]?.inputMode, undefined);
   assert.deepEqual(bodies[1]?.state, state);
@@ -63,36 +71,43 @@ test('uses an HTTPS Agent route and a configured conversation independent of the
 
 test('decodes fragmented SSE frames before done and validates the final Agent output', { timeout: 4000 }, async t => {
   let stream!: ReadableStreamDefaultController<Uint8Array>;
+  let posted: unknown;
   const encoder = new TextEncoder();
   const write = (frame: string) => encoder.encode(frame).forEach(byte => stream.enqueue(Uint8Array.of(byte)));
-  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
-    start(controller) { stream = controller; },
-  }), { headers: { 'content-type': 'text/event-stream; charset=utf-8' } }));
+  t.mock.method(globalThis, 'fetch', async (_url: URL, init: RequestInit) => {
+    posted = JSON.parse(String(init.body));
+    return new Response(new ReadableStream({ start(controller) { stream = controller; } }),
+      { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+  });
   const agent = await agentFromEnv({ HOMEVIEW_AGENT_URL: 'http://127.0.0.1:4180', HOMEVIEW_AGENT_EVENTS: '0',
     HOMEVIEW_AGENT_TOKEN: 'example-only-internal-agent-token' });
   assert(agent);
   assert.equal(agent.subscribeEvents, undefined);
-  const turn = { sessionId: 'dev-preview', text: 'Hello', request: 'temporary', state: {} } as const;
+  const a2uiAction = cardAction('controls');
+  const turn = { sessionId: 'dev-preview', originSurfaceId: 'desk-main', text: 'Apply', request: 'temporary', state: {}, a2uiAction } as const;
   const updates: unknown[] = [];
-  let onScene!: () => void;
-  const received = new Promise<void>(resolve => { onScene = resolve; });
+  let onA2ui!: () => void;
+  const received = new Promise<void>(resolve => { onA2ui = resolve; });
   const result = agent(turn, signal(), {
     onStatus: status => updates.push(status),
     onDelta: delta => updates.push(delta),
     onAudio: audio => updates.push(audio),
-    onScene: scene => { updates.push(scene); onScene(); },
+    onA2ui: messages => { updates.push(messages); onA2ui(); },
   });
   await Promise.resolve();
   write('\uFEFF: keepalive\r\n\r\nevent: meta\r\ndata: {}\r\n\r\n');
   write('event: status\r\ndata: {"phase":"tool_end","tool":"present_scene","isError":false}\r\n\r\n');
   write('event: text_delta\r\ndata: {\r\ndata: "delta":"客厅"}\r\n\r\n');
   write('event: audio_chunk\ndata: {"seq":0,"text":"客厅","mime":"audio/wav","data":"AA=="}\n\n');
-  const scene = { xml: '<Scene/>', ttlSeconds: 12 };
-  write('event: scene\ndata: ' + JSON.stringify(scene) + '\n\n');
+  const created = createCard('controls');
+  write('event: a2ui\ndata: {malformed}\n\n');
+  write('event: a2ui\ndata: {"messages":[{"version":"0.9"}]}\n\n');
+  write('event: a2ui\ndata: ' + JSON.stringify({ messages: [created] }) + '\n\n');
   await received;
   assert.deepEqual(updates, [{ phase: 'tool_end', tool: 'present_scene' }, '客厅',
-    { seq: 0, mime: 'audio/wav', data: 'AA==' }, scene]);
-  const answer = { version: 1, text: '客厅', scene };
+    { seq: 0, mime: 'audio/wav', data: 'AA==' }, [created]]);
+  assert.deepEqual(posted, { version: 1, ...turn });
+  const answer = { version: 1, text: '客厅', a2ui: [created, updateCard('controls', 'Applied')] };
   write('event: done\ndata: ' + JSON.stringify({
     ...answer, turnId: '00000000-0000-4000-8000-000000000000', usage: { input: 1, output: 2, cacheRead: 0 },
   }) + '\n\n');
@@ -203,20 +218,21 @@ test('attention applies a 60-second manual hold, fallback, hysteresis and cooldo
 const xml = (text: string) => '<Scene id="agent_demo" label="Demo" mode="pinned" tone="cyan" backdrop="ambient:study"><Text role="title">'
   + text + '</Text></Scene>';
 
-test('saves concurrent revisions atomically, restores after reopen, and rolls back read-only scenes', async t => {
+test('loads saved pinned XML revisions and persists rollback', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'homeview-artifacts-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'scenes.json'), JSON.stringify([{ id: 'agent_demo', active: 2,
+    revisions: [{ number: 1, xml: xml('First') }, { number: 2, xml: xml('Second') }] }]));
+  await assert.rejects(loadArtifacts(directory, new Set(['agent_demo'])), /collision/i);
   const store = await loadArtifacts(directory, new Set(['clock']));
   assert(store);
-  await Promise.all([store.save(xml('First')), store.save(xml('Second'))]);
+  assert.equal(store.list()[0]?.revision, 2);
+  await store.rollback('agent_demo');
   const next = await loadArtifacts(directory, new Set(['clock']));
   assert(next);
-  assert.equal(next.list()[0]?.revision, 2);
-  await next.rollback('agent_demo');
   assert.equal(next.list()[0]?.revision, 1);
   await next.rollback('agent_demo');
   assert.equal(next.list().length, 0);
-  assert.throws(() => store.save(xml('Collision').replace('agent_demo', 'clock')));
   assert.throws(() => parseReadOnlyScene(xml('x').replace('<Text role="title">x</Text>',
     '<Button label="Reset" onPress="cmd:air.reset_fan"/>')));
 });

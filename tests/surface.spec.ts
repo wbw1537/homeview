@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { expect, test, type WebSocketRoute } from '@playwright/test';
 import type { ClientMessage, ServerMessage } from '@homeview/protocol';
+import type { A2uiAgentMessage } from '@homeview/a2ui-kit';
+import { catalogId, updateCard } from './a2ui-fixture';
 
 test('renders XML, changes fixtures, acknowledges mock input, and recovers from gaps and disconnect', async ({ page }, info) => {
   const errors: string[] = [];
@@ -99,40 +101,190 @@ test('expires a targeted temporary scene while keeping the pinned selection', as
   await expect(page.locator('.text-clock')).toBeVisible();
 });
 
-test('uses a separate Agent process for voice, temporary scenes, saving and rollback', async ({ page }) => {
-  test.skip(!process.env.HOMEVIEW_AGENT_URL, 'Requires the separate fixture Agent and voice provider');
+test('renders A2UI controls in both glass themes and round-trips actions through the built Runtime', async ({ page }, info) => {
+  const id = 'control-card';
+  const create = { version: '1.0', createSurface: { surfaceId: id, catalogId,
+    dataModel: { name: 'Living room', enabled: false, level: 25, status: 'Ready' },
+    components: [
+      { id: 'root', component: 'Column', children: ['heading', 'name', 'enabled', 'level', 'apply', 'status', 'guide', 'art'] },
+      { id: 'heading', component: 'Text', text: '## Room settings' },
+      { id: 'name', component: 'TextField', label: 'Room', value: { '@path': '/name' }, weight: 1 },
+      { id: 'enabled', component: 'CheckBox', label: 'Enable schedule', value: { '@path': '/enabled' } },
+      { id: 'level', component: 'Slider', label: 'Target level', min: 0, max: 100, steps: 20, value: { '@path': '/level' } },
+      { id: 'apply', component: 'Button', child: 'apply_label', action: { event: { name: 'apply', context: {
+        name: { '@path': '/name' }, enabled: { '@path': '/enabled' }, level: { '@path': '/level' },
+      } } } },
+      { id: 'apply_label', component: 'Text', text: 'Apply' },
+      { id: 'status', component: 'Text', text: { '@path': '/status' } },
+      { id: 'guide', component: 'Text', text: 'Schedule settings apply each day.\n\n'.repeat(44) },
+      { id: 'art', component: 'Image', url: '/art/lake.webp', variant: 'icon' },
+    ],
+  } } satisfies A2uiAgentMessage;
+  const frame = (event: string, data: unknown) => 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
+  const received: Record<string, unknown>[] = [];
+  let actionResponse: ServerResponse | undefined;
+  const provider = createServer(async (req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v1/turn') return res.writeHead(404).end();
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const turn = JSON.parse(body);
+    received.push(turn);
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (turn.a2uiAction) {
+      actionResponse = res;
+      res.write(frame('status', { phase: 'thinking' }));
+    } else {
+      res.end(frame('a2ui', { messages: [create] }) + frame('done', { version: 1, text: 'Room settings', a2ui: [create] }));
+    }
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  const address = provider.address() as { port: number };
+  const origin = 'http://127.0.0.1:4176';
+  const runtime = spawn(process.execPath, ['dist/runtime.cjs'], { env: {
+    ...process.env, HOMEVIEW_PORT: '4176', HOMEVIEW_AGENT_URL: 'http://127.0.0.1:' + address.port,
+    HOMEVIEW_AGENT_TOKEN: 'loopback-fixture-agent-token', HOMEVIEW_AGENT_EVENTS: '0', HOMEVIEW_AUDIO_OUTPUT: '0',
+  } });
+  try {
+    const errors: string[] = [];
+    const sent: ClientMessage[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('websocket', socket => socket.on('framesent', ({ payload }) => sent.push(JSON.parse(payload.toString()))));
+    await page.addInitScript(() => {
+      const violations: string[] = [];
+      Object.assign(window, { violations });
+      document.addEventListener('securitypolicyviolation', event => violations.push(event.violatedDirective + ' ' + event.blockedURI));
+    });
+    await expect.poll(async () => (await fetch(origin + '/healthz').catch(() => undefined))?.status).toBe(200);
+    await page.goto(origin + '/?surface=a2ui-browser&theme=light&debug=1');
+    await expect(page.locator('.text-clock')).toHaveText(/^\d{2}:\d{2}$/);
+    const nav = page.getByRole('navigation', { name: '场景切换' });
+    await nav.getByRole('button', { name: '客厅空气' }).click();
+    await expect(page.getByRole('heading', { name: '客厅空气' })).toBeVisible();
+
+    const toggleAgent = page.getByRole('button', { name: '助手', exact: true });
+    const drawer = page.getByRole('complementary', { name: '助手面板' });
+    const openCard = async () => {
+      await toggleAgent.click();
+      await drawer.getByLabel('输入指令或问题').fill('Show the room settings');
+      await drawer.getByRole('button', { name: '发送', exact: true }).click();
+      await expect(drawer.getByText('Room settings')).toBeVisible();
+      await toggleAgent.click();
+    };
+    await openCard();
+    const sheet = page.getByRole('dialog', { name: '助手卡片' });
+    const card = sheet.locator('hv-a2ui-surface[data-theme="homeview"]');
+    const room = card.getByRole('textbox', { name: 'Room' });
+    const slider = card.getByRole('slider', { name: 'Target level' });
+    await expect(page.locator('.overlay-sheet')).toContainText('Room settings');
+    await expect(room).toHaveValue('Living room');
+    await expect(room).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.74)');
+    await expect(room).toHaveCSS('color', 'rgba(20, 29, 42, 0.9)');
+    await expect(card).toHaveCSS('background-image', /linear-gradient/);
+    const lightGlass = await card.evaluate(element => getComputedStyle(element).backgroundImage);
+    await page.screenshot({ path: info.outputPath('a2ui-light.png') });
+
+    await page.getByRole('button', { name: '切换夜间模式' }).click();
+    await expect(page.locator('.surface')).toHaveClass(/theme-night/);
+    await expect(room).toHaveCSS('background-color', 'rgba(16, 21, 29, 0.72)');
+    await expect(room).toHaveCSS('color', 'rgba(242, 244, 248, 0.9)');
+    await expect(card).not.toHaveCSS('background-image', lightGlass);
+    await page.screenshot({ path: info.outputPath('a2ui-night.png') });
+
+    const scroller = sheet.locator('.overlay-body');
+    const scrollBox = (await scroller.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    async function swipe(x: number, y: number, dx: number, dy: number) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (const step of [1, 2, 3, 4]) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ x: x + dx * step / 4, y: y + dy * step / 4 }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+    await swipe(scrollBox.x + 400, scrollBox.y + scrollBox.height - 85, 0, -225);
+    await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(60);
+    await scroller.evaluate(element => element.scrollTop = 0);
+    await room.fill('Kitchen');
+    const enabled = card.getByRole('checkbox', { name: 'Enable schedule' });
+    await enabled.tap();
+    await expect(enabled).toBeChecked();
+    const box = (await slider.boundingBox())!;
+    await swipe(box.x + box.width * .25, box.y + box.height / 2, box.width * .35, 0);
+    const value = Number(await slider.inputValue());
+    expect(value).toBeGreaterThan(25);
+    await expect(page.locator('.page-dots [aria-current="page"]')).toHaveAttribute('aria-label', '客厅空气');
+    expect(sent.filter(message => message.type === 'surface.gesture')).toEqual([]);
+    const input = await room.elementHandle();
+    await card.getByRole('button', { name: 'Apply' }).tap();
+    await expect(sheet.getByText('正在更新…')).toBeVisible();
+    await expect.poll(() => received.length).toBe(2);
+    const action = sent.find(message => message.type === 'a2ui.action');
+    expect(action).toMatchObject({ type: 'a2ui.action', a2uiAction: { version: '1.0', action: {
+      surfaceId: id, name: 'apply', sourceComponentId: 'apply', context: { name: 'Kitchen', enabled: true, level: value },
+    } } });
+    expect(received[1]).toMatchObject({ originSurfaceId: 'a2ui-browser', replyModes: ['text'], a2uiAction: action?.a2uiAction });
+    expect(received[1]).not.toHaveProperty('text');
+    const update = updateCard(id, 'Settings applied');
+    actionResponse!.write(frame('a2ui', { messages: [update] }));
+    await expect(card.getByText('Settings applied')).toBeVisible();
+    await expect(sheet.getByText('正在更新…')).toBeVisible();
+    actionResponse!.end(frame('done', { version: 1, text: 'Applied', a2ui: [update] }));
+    await expect(sheet.getByText('正在更新…')).toBeHidden();
+    await expect(room).toHaveValue('Kitchen');
+    expect(await room.evaluate((element, previous) => element === previous, input)).toBe(true);
+
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(page.getByRole('heading', { name: '客厅空气' })).toBeVisible();
+    expect(sent).toContainEqual({ type: 'a2ui.dismiss', surfaceId: id });
+
+    await openCard();
+    await page.locator('.overlay-scrim').tap({ position: { x: 100, y: 100 } });
+    await expect(sheet).toBeHidden();
+    await openCard();
+    await sheet.getByRole('button', { name: '关闭卡片' }).tap();
+    await expect(sheet).toBeHidden();
+    await expect(page.getByRole('heading', { name: '客厅空气' })).toBeVisible();
+    expect(sent.filter(message => message.type === 'a2ui.dismiss')).toHaveLength(3);
+    expect(await page.evaluate(() => Reflect.get(window, 'violations'))).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    if (runtime.exitCode === null) {
+      const exited = once(runtime, 'exit');
+      runtime.kill('SIGTERM');
+      await exited;
+    }
+    provider.closeAllConnections();
+    provider.close();
+  }
+});
+
+test('uses a separate fixture Agent for text, voice and A2UI', async ({ page }) => {
+  test.skip(!process.env.HOMEVIEW_AGENT_URL, 'Requires the separate fixture Agent');
   await page.goto('/?surface=agent-browser');
   await page.getByRole('button', { name: '助手', exact: true }).click();
   await page.getByLabel('输入指令或问题').fill('Show me the living room air');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect(page.getByRole('complementary', { name: '助手面板' })
-    .getByText('Fixture answer. The card uses live Surface bindings.')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
+    .getByText('Fixture answer.')).toBeVisible();
+  const card = page.locator('.overlay-sheet hv-a2ui-surface[data-theme="homeview"]');
+  await expect(card.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
   await page.getByRole('button', { name: '关闭卡片' }).click();
   if (process.env.HOMEVIEW_VOICE_URL || process.env.HOMEVIEW_VOICE_VIA_AGENT === '1') {
     await page.getByRole('button', { name: '语音', exact: true }).click();
     await expect(page.getByRole('button', { name: '停止并发送' })).toBeVisible();
-    await expect.poll(() => page.evaluate(() => navigator.mediaDevices !== undefined)).toBe(true);
     await page.waitForTimeout(300);
     await page.getByRole('button', { name: '停止并发送' }).click();
-    await expect(page.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
+    await expect(card.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
     await page.getByRole('button', { name: '朗读回复' }).click();
     await expect(page.getByRole('button', { name: '停止播报' })).toBeVisible();
     await page.getByRole('button', { name: '停止播报' }).click();
     await page.getByRole('button', { name: '关闭卡片' }).click();
   }
-  await page.getByLabel('输入指令或问题').fill('Help me make a permanent living room air scene');
-  await page.getByRole('button', { name: '预览常驻场景' }).click();
-  await expect(page.locator('.drawer').getByRole('button', { name: '保存为常驻场景' })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: '场景切换' }).getByRole('button', { name: 'Living room air overview' })).toHaveCount(0);
-  await page.locator('.drawer').getByRole('button', { name: '保存为常驻场景' }).click();
-  await expect(page.getByText('Scene saved and pinned.')).toBeVisible();
-  await expect(page.getByRole('navigation', { name: '场景切换' }).getByRole('button', { name: 'Living room air overview' })).toHaveAttribute('aria-current', 'page');
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Living room air overview' })).toBeVisible();
-  await page.getByRole('button', { name: '助手', exact: true }).click();
-  await page.getByRole('button', { name: '回滚当前场景' }).click();
-  await expect(page.getByText('Scene rolled back.')).toBeVisible();
+  await expect(card).toBeHidden();
   await expect(page.locator('.text-clock')).toBeVisible();
 });
 

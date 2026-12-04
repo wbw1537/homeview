@@ -43,7 +43,7 @@ const wakeTextInput = z.strictObject({
 
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.webp': 'image/webp',
+  '.css': 'text/css; charset=utf-8', '.webp': 'image/webp', '.svg': 'image/svg+xml',
 };
 
 async function main() {
@@ -304,7 +304,7 @@ async function main() {
       return;
     }
     const staticFile = path === '/' ? '/index.html' : path;
-    if (!staticFile || !/^\/(?:index\.html|sw\.js|art\/lake\.webp|assets\/[a-zA-Z0-9_.-]+\.(?:js|css))$/.test(staticFile)) {
+    if (!staticFile || !/^\/(?:index\.html|sw\.js|art\/(?:lake\.webp|grain\.svg)|assets\/[a-zA-Z0-9_.-]+\.(?:js|css))$/.test(staticFile)) {
       res.writeHead(404).end();
       return;
     }

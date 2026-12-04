@@ -7,7 +7,6 @@ import type { AgentAudioChunk, AgentNotification, VoiceState } from './connectio
 const props = defineProps<{
   open: boolean;
   enabled: boolean;
-  allowPreview: boolean;
   voice: boolean;
   requestId?: string;
   status?: Extract<ServerMessage, { type: 'agent.result' }>['status'];
@@ -15,7 +14,6 @@ const props = defineProps<{
   toolName?: string;
   answer?: string;
   speech?: string;
-  preview?: boolean;
   rollback: boolean;
   artifactMessage?: string;
   notification?: AgentNotification;
@@ -23,9 +21,8 @@ const props = defineProps<{
   onAudio: (listener: (chunk: AgentAudioChunk) => void) => () => void;
 }>();
 const emit = defineEmits<{
-  send: [text: string, request: 'temporary' | 'preview', inputMode?: 'text' | 'speech', interrupt?: boolean];
+  send: [text: string, inputMode?: 'text' | 'speech', interrupt?: boolean];
   cancel: [];
-  save: [];
   rollback: [];
   voiceActive: [active: boolean];
   playbackChange: [active: boolean, requestId?: string];
@@ -92,18 +89,18 @@ function stopVoice() {
   pendingSpeech.value = false;
   captureStatus.value = 'idle';
 }
-function sendPrompt(prompt: string, request: 'temporary' | 'preview', inputMode?: 'speech', interrupt?: boolean) {
+function sendPrompt(prompt: string, inputMode?: 'speech', interrupt?: boolean) {
   const message = prompt.trim();
   if (!message || !props.enabled) return;
   stopVoice();
   if (props.voice) player.unlock();
   voiceError.value = '';
   lastPrompt.value = message;
-  emit('send', message, request, inputMode, interrupt);
+  emit('send', message, inputMode, interrupt);
 }
-function submit(request: 'temporary' | 'preview') {
+function submit() {
   if (!text.value.trim() || !props.enabled) return;
-  sendPrompt(text.value, request);
+  sendPrompt(text.value);
   text.value = '';
 }
 function finish() {
@@ -156,7 +153,7 @@ async function triggerRecord() {
         const response = await fetch('/api/voice/transcribe', { method: 'POST', body: recording, signal: controller.signal });
         if (!response.ok) throw new Error();
         const result: { text: string } = await response.json();
-        if (epoch === generation) sendPrompt(result.text, 'temporary', 'speech', interrupt);
+        if (epoch === generation) sendPrompt(result.text, 'speech', interrupt);
       } catch {
         if (epoch === generation) voiceError.value = '语音识别暂不可用，你仍可以文字输入。';
       } finally {
@@ -281,15 +278,13 @@ onBeforeUnmount(() => { unsubscribeAudio(); stopVoice(); player.close(); });
   <Transition name="drawer">
     <aside v-if="open" class="drawer" aria-label="助手面板">
       <h2>助手</h2>
-      <form @submit.prevent="submit('temporary')">
+      <form @submit.prevent="submit">
         <label for="agent-prompt" style="display:block; margin-bottom:4px;">输入指令或问题</label>
         <textarea id="agent-prompt" v-model="text" maxlength="2000" rows="3"
-          placeholder="例如：客厅现在空气怎么样？或 帮我做一张常驻空气卡片"
-          :disabled="!enabled" @keydown.ctrl.enter.prevent="submit('temporary')"></textarea>
+          placeholder="例如：客厅现在的空气质量怎么样？"
+          :disabled="!enabled" @keydown.ctrl.enter.prevent="submit"></textarea>
         <div class="drawer-actions">
           <button type="submit" class="drawer-btn primary" :disabled="!enabled || !text.trim()">发送</button>
-          <button v-if="allowPreview" type="button" class="drawer-btn"
-            :disabled="!enabled || !text.trim()" @click="submit('preview')">预览常驻场景</button>
           <button v-if="busy" type="button" class="drawer-btn" @click="cancelTurn">取消</button>
           <button v-if="voice" type="button" class="drawer-btn"
             :disabled="!enabled || captureStatus === 'starting'" @click="triggerRecord">
@@ -306,8 +301,6 @@ onBeforeUnmount(() => { unsubscribeAudio(); stopVoice(); player.close(); });
         <button v-if="voice && speech && !speaking" type="button" class="drawer-btn"
           :disabled="busy || captureStatus !== 'idle' || !enabled" @click="speak">朗读回复</button>
         <button v-if="speaking" type="button" class="drawer-btn" @click="stopVoice">停止播报</button>
-        <button v-if="preview" type="button" class="drawer-btn primary" :disabled="!enabled || busy"
-          @click="emit('save')">保存为常驻场景</button>
         <button v-if="rollback" type="button" class="drawer-btn" :disabled="!enabled || busy"
           @click="emit('rollback')">回滚当前场景</button>
       </div>

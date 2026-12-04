@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { A2uiActionMessage } from '@homeview/a2ui-kit';
 
 export const surfaceId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/);
 const sceneId = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
@@ -112,6 +113,60 @@ export const voiceState = z.strictObject({
   requestId: z.uuid().optional(),
 });
 
+const a2uiId = z.string().min(1).max(120);
+const a2uiVersion = z.literal('1.0');
+export const maxA2uiBytes = 256 * 1024;
+const encoder = new TextEncoder();
+
+function boundedJson(value: unknown, maxBytes: number) {
+  // Check depth and a lower bound on size before serializing untrusted JSON.
+  let remaining = maxBytes;
+  function visit(item: unknown, depth: number): boolean {
+    if (depth > 16 || --remaining < 0) return false;
+    if (typeof item === 'string') return (remaining -= item.length) >= 0;
+    if (item === null || typeof item === 'boolean') return true;
+    if (typeof item === 'number') return Number.isFinite(item);
+    if (Array.isArray(item)) return item.every(child => visit(child, depth + 1));
+    if (!item || typeof item !== 'object' || Object.getPrototypeOf(item) !== Object.prototype) return false;
+    for (const key of Object.keys(item)) {
+      if (!visit(key, depth + 1) || !visit((item as Record<string, unknown>)[key], depth + 1)) return false;
+    }
+    return true;
+  }
+  return visit(value, 0) && encoder.encode(JSON.stringify(value)).length <= maxBytes;
+}
+
+const a2uiComponents = z.array(z.looseObject({ id: a2uiId, component: a2uiId.optional() })).max(128);
+const a2uiMessage = z.union([
+  z.strictObject({ version: a2uiVersion, createSurface: z.looseObject({
+    surfaceId: a2uiId, catalogId: z.string().min(1).max(256).optional(), components: a2uiComponents.optional(),
+  }) }),
+  z.strictObject({ version: a2uiVersion, updateComponents: z.looseObject({ surfaceId: a2uiId, components: a2uiComponents }) }),
+  z.strictObject({ version: a2uiVersion, updateDataModel: z.looseObject({
+    surfaceId: a2uiId, path: z.string().max(1024).optional(), value: z.unknown(),
+  }).refine(operation => Object.hasOwn(operation, 'value')) }),
+  z.strictObject({ version: a2uiVersion, deleteSurface: z.strictObject({ surfaceId: a2uiId }) }),
+]);
+export const a2uiMessages = z.array(z.unknown()).max(256)
+  .refine(messages => boundedJson(messages, maxA2uiBytes))
+  .pipe(z.array(a2uiMessage));
+
+type KitAction = A2uiActionMessage['action'];
+// The renderer always supplies context. Surface clients may omit it on the wire.
+export type A2uiActionInput = Omit<A2uiActionMessage, 'action'> & {
+  action: Omit<KitAction, 'context'> & Partial<Pick<KitAction, 'context'>>;
+};
+const a2uiAction = z.strictObject({
+  version: a2uiVersion,
+  action: z.strictObject({
+    name: a2uiId, surfaceId: a2uiId, sourceComponentId: a2uiId,
+    timestamp: z.iso.datetime({ offset: true }).max(64),
+    context: z.record(z.string(), z.unknown()).refine(context => boundedJson(context, 8192)).optional(),
+    userMessage: z.string().max(500).optional(),
+  }),
+}) satisfies z.ZodType<A2uiActionInput>;
+const a2uiDismiss = z.strictObject({ type: z.literal('a2ui.dismiss'), surfaceId: a2uiId.optional() });
+
 export const clientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('surface.hello'), surfaceId, touch: z.boolean() }),
   z.strictObject({ type: z.literal('state.resync') }),
@@ -122,10 +177,11 @@ export const clientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('debug.event') }),
   z.strictObject({ type: z.literal('debug.gap') }),
   z.strictObject({ type: z.literal('agent.input'), requestId: z.uuid(),
-    text: z.string().trim().min(1).max(2000), request: z.enum(['temporary', 'preview']),
+    text: z.string().trim().min(1).max(2000), request: z.literal('temporary'),
     inputMode: z.enum(['text', 'speech']).optional(), interrupt: z.boolean().optional() }),
   z.strictObject({ type: z.literal('agent.cancel'), requestId: z.uuid() }),
-  z.strictObject({ type: z.literal('artifact.save'), requestId: z.uuid() }),
+  z.strictObject({ type: z.literal('a2ui.action'), requestId: z.uuid(), a2uiAction, text: z.string().trim().min(1).max(2000).optional() }),
+  a2uiDismiss,
   z.strictObject({ type: z.literal('artifact.rollback'), sceneId, requestId: z.uuid() }),
   z.strictObject({ type: z.literal('command.invoke'), requestId: z.uuid(), command: commands, payload: z.unknown().optional() }),
   z.strictObject({ type: z.literal('voice.playback'), active: z.boolean(), requestId: z.uuid().optional() }),
@@ -146,7 +202,10 @@ export const serverMessage = z.discriminatedUnion('type', [
   voiceState,
   z.strictObject({ type: z.literal('agent.result'), requestId: z.uuid(),
     status: z.enum(['thinking', 'succeeded', 'failed', 'cancelled']),
-    text: z.string().max(3000).optional(), speech: z.string().max(500).optional(), preview: z.boolean().optional() }),
+    text: z.string().max(3000).optional(), speech: z.string().max(500).optional() }),
+  z.strictObject({ type: z.literal('a2ui.upsert'), surfaceId: a2uiId, messages: a2uiMessages,
+    expiresAt: z.number().int().positive(), dismissible: z.literal(true) }),
+  a2uiDismiss,
   z.strictObject({ type: z.literal('artifact.result'), requestId: z.uuid(), ok: z.boolean(), text: z.string().max(130) }),
   z.strictObject({ type: z.literal('scene.activate'), sceneId }),
   z.strictObject({ type: z.literal('scene.upsert'), scene: sceneRecord }),

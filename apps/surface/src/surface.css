@@ -1012,12 +1012,18 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .overlay-sheet .text-body {
   font-size: clamp(15px, 1.35cqw, 24px);
 }
-.sheet-footer-actions {
-  margin-top: clamp(14px, 2.0cqh, 24px);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
+.surface.a2ui-open {
+  touch-action: auto;
+}
+.a2ui-sheet {
+  width: min(92%, 1040px);
+}
+.a2ui-sheet .overlay-body {
+  overscroll-behavior: contain;
+}
+.a2ui-sheet hv-a2ui-surface {
+  border-radius: 16px;
+  padding: clamp(12px, 2.2cqh, 24px);
 }
 
 /* ================= VOICE HORIZON & FLOATING CAPSULE ================= */

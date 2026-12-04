@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
-import { serverMessage, surfaceId } from '@homeview/protocol';
+import { A2uiStore, type A2uiSurfaceModel } from '@homeview/a2ui-kit';
+import { clientMessage, serverMessage, surfaceId } from '@homeview/protocol';
 import type { ClientMessage, Fixture, Presence, Reading, SceneRecord, ServerMessage } from '@homeview/protocol';
 
 type TurnStatus = Extract<ServerMessage, { type: 'agent.status' }>;
@@ -31,6 +32,25 @@ export function useSurface() {
   const active = ref('clock');
   const scenes = shallowRef<SceneRecord[]>([]);
   const temporary = shallowRef<SceneRecord | null>(null);
+  const a2uiOverlay = shallowRef<A2uiSurfaceModel>();
+  const a2uiPending = ref(false);
+  const a2uiError = ref('');
+  let actionRequest: string | undefined;
+  const a2uiStore = new A2uiStore(a2uiAction => {
+    if (!connected.value || a2uiPending.value
+      || a2uiAction.action.surfaceId !== a2uiOverlay.value?.id) return;
+    const requestId = crypto.randomUUID();
+    const action = clientMessage.safeParse({ type: 'a2ui.action', requestId, a2uiAction });
+    if (!action.success) {
+      a2uiError.value = '无法提交卡片操作。';
+      return;
+    }
+    if (send(action.data)) {
+      actionRequest = requestId;
+      a2uiPending.value = true;
+      a2uiError.value = '';
+    }
+  });
   const readings = shallowRef<Record<string, Reading>>({});
   const fixture = ref<Fixture>('clear');
   const recovered = ref(0);
@@ -60,10 +80,22 @@ export function useSurface() {
     notificationPill = null;
     notification.value = undefined;
   }
+  function clearA2ui() {
+    a2uiStore.clearOverlay();
+    a2uiOverlay.value = undefined;
+    a2uiError.value = '';
+  }
+  function dismissA2ui() {
+    const overlay = a2uiOverlay.value;
+    if (overlay) send({ type: 'a2ui.dismiss', surfaceId: overlay.id });
+  }
   function loseConnection() {
     connected.value = false;
     active.value = 'clock';
     temporary.value = null;
+    clearA2ui();
+    actionRequest = undefined;
+    a2uiPending.value = false;
     pill.value = null;
     dismissNotification();
     voiceState.value = { type: 'voice.state', state: 'idle' };
@@ -158,6 +190,11 @@ export function useSurface() {
             active.value = message.activeSceneId;
             break;
           case 'agent.result':
+            if (actionRequest === message.requestId && message.status !== 'thinking') {
+              actionRequest = undefined;
+              a2uiPending.value = false;
+              if (a2uiOverlay.value && message.status === 'failed') a2uiError.value = '卡片操作失败，请重试。';
+            }
             if (agentRequest === message.requestId) {
               if (message.status === 'thinking') agent.value = { ...agent.value, ...message, phase: 'thinking' };
               else agent.value = { ...message, text: message.text ?? agent.value?.text };
@@ -196,23 +233,25 @@ export function useSurface() {
             if (artifactRequest === message.requestId) {
               artifactRequest = undefined;
               artifactMessage.value = message.text;
-              if (message.ok && agent.value) agent.value = { ...agent.value, preview: false };
             }
             break;
           case 'scene.activate':
             active.value = message.sceneId;
             break;
           case 'scene.upsert':
-            if (message.scene.targets.includes(id)) {
-              temporary.value = message.scene;
-              if (agent.value?.preview) agent.value = { ...agent.value, preview: false };
-            }
+            if (message.scene.targets.includes(id)) temporary.value = message.scene;
             break;
           case 'scene.dismiss':
-            if (temporary.value?.ast.id === message.sceneId) {
-              temporary.value = null;
-              if (agent.value?.preview) agent.value = { ...agent.value, preview: false };
-            }
+            if (temporary.value?.ast.id === message.sceneId) temporary.value = null;
+            break;
+          case 'a2ui.upsert': {
+            if (a2uiOverlay.value && a2uiOverlay.value.id !== message.surfaceId) clearA2ui();
+            const model = a2uiStore.applyOverlay(message.messages);
+            a2uiOverlay.value = model?.id === message.surfaceId ? model : undefined;
+            break;
+          }
+          case 'a2ui.dismiss':
+            if (message.surfaceId === undefined || message.surfaceId === a2uiOverlay.value?.id) clearA2ui();
             break;
           case 'attention.pill':
             pill.value = message;
@@ -263,18 +302,14 @@ export function useSurface() {
     receiptTimer = setTimeout(() => finishCommand('failed', 'No command confirmation received'), 4000);
   }
 
-  function ask(text: string, request: 'temporary' | 'preview', inputMode?: 'text' | 'speech', interrupt?: boolean) {
+  function ask(text: string, inputMode?: 'text' | 'speech', interrupt?: boolean) {
     const requestId = crypto.randomUUID();
-    if (send({ type: 'agent.input', text, request, requestId, inputMode,
-      ...((interrupt || agent.value?.status === 'thinking') && { interrupt: true }) })) {
+    if (send({ type: 'agent.input', text, request: 'temporary', requestId, inputMode,
+      ...((interrupt || a2uiPending.value || agent.value?.status === 'thinking') && { interrupt: true }) })) {
       agentRequest = requestId;
       artifactMessage.value = '';
       agent.value = { type: 'agent.result', requestId, status: 'thinking', phase: 'queued' };
     }
-  }
-  function savePreview() {
-    if (agent.value?.preview && !artifactRequest
-      && send({ type: 'artifact.save', requestId: agent.value.requestId })) artifactRequest = agent.value.requestId;
   }
   function rollback() {
     const requestId = crypto.randomUUID();
@@ -288,10 +323,12 @@ export function useSurface() {
   onUnmounted(() => {
     alive = false;
     setOffline(true);
+    a2uiStore.dispose();
     clearTimeout(receiptTimer);
   });
   return {
-    id, connected, airSource, pill, presence, features, agent, artifactMessage, ask, savePreview, rollback, cancelAgent, active, scenes, temporary, readings, fixture, command, recovered,
+    id, connected, airSource, pill, presence, features, agent, artifactMessage, ask, rollback, cancelAgent, active, scenes,
+    temporary, readings, fixture, command, recovered, a2uiOverlay, a2uiPending, a2uiError, dismissA2ui,
     notification, dismissNotification, voiceState,
     onAgentAudio(listener: (chunk: AgentAudioChunk) => void) {
       audioListeners.add(listener);

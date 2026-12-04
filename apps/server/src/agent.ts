@@ -1,28 +1,28 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { agentAudio, agentPhase } from '@homeview/protocol';
-import type { Reading } from '@homeview/protocol';
+import { a2uiMessages, agentAudio, agentPhase, maxA2uiBytes } from '@homeview/protocol';
+import type { A2uiActionInput, Reading } from '@homeview/protocol';
 import { providerUrl, readBytes } from './adapters/http';
 import { serviceCredential } from './credentials';
 
-const scene = z.strictObject({ xml: z.string().min(1).max(16_384),
-  ttlSeconds: z.number().int().min(5).max(120).optional() });
-const output = z.strictObject({
+const output = z.object({
   version: z.literal(1), text: z.string().max(3000), speech: z.string().min(1).max(500).optional(),
-  scene: scene.optional(),
+  a2ui: a2uiMessages.optional().catch(undefined),
+  usage: z.strictObject({ input: z.number(), output: z.number(), cacheRead: z.number() }).optional(),
+  superseded: z.boolean().optional(),
 });
-const status = z.strictObject({
-  phase: agentPhase, tool: z.string().max(120).optional(), isError: z.boolean().optional(),
+const status = z.object({
+  phase: agentPhase, tool: z.string().max(120).optional(),
 });
 const delta = z.strictObject({ delta: z.string().max(4000) });
 const audio = agentAudio.extend({ seq: z.number().int().nonnegative(), text: z.string().optional() });
-const done = output.extend({ turnId: z.uuid().optional(), superseded: z.boolean().optional(),
-  usage: z.strictObject({ input: z.number(), output: z.number(), cacheRead: z.number() }).optional() });
+const done = output.extend({ turnId: z.uuid().optional() });
+const a2uiFrame = z.strictObject({ messages: a2uiMessages });
 const timestampMs = z.union([
   z.number().int().positive(),
   z.iso.datetime({ offset: true }).transform(value => Date.parse(value)).pipe(z.number().int().positive()),
 ]);
-const proactive = z.strictObject({
+const proactive = z.object({
   seq: z.number().int().nonnegative(),
   id: z.string().min(1).max(80),
   principalId: z.string().min(1).max(80).optional(),
@@ -31,7 +31,6 @@ const proactive = z.strictObject({
   text: z.string().max(3000).transform(value => value.slice(0, 1500)),
   speechText: z.string().max(500).optional(),
   audio: agentAudio.optional(),
-  scene: scene.optional(),
   channels: z.array(z.string().min(1).max(64)).max(8).optional(),
   quietDowngraded: z.boolean(),
   createdAt: timestampMs,
@@ -39,23 +38,22 @@ const proactive = z.strictObject({
 
 export type ProactiveEvent = z.infer<typeof proactive>;
 export interface AgentTurnCallbacks {
-  onStatus?: (update: Omit<z.infer<typeof status>, 'isError'>) => void;
+  onStatus?: (update: z.infer<typeof status>) => void;
   onDelta?: (delta: string) => void;
   onAudio?: (chunk: Omit<z.infer<typeof audio>, 'text'>) => void;
-  onScene?: (suggestion: z.infer<typeof scene>) => void;
+  onA2ui?: (messages: z.infer<typeof a2uiMessages>) => void;
 }
-export interface AgentTurn {
+export type AgentTurn = {
   sessionId: string;
-  text: string;
-  request: 'temporary' | 'preview';
+  request: 'temporary';
   state: Record<string, Reading>;
   originSurfaceId?: string;
   inputMode?: 'text' | 'speech';
   replyModes?: ('text' | 'speech')[];
   interrupt?: boolean;
-}
+} & ({ text: string; a2uiAction?: A2uiActionInput } | { text?: string; a2uiAction: A2uiActionInput });
 export type Agent = ((turn: AgentTurn, signal: AbortSignal, callbacks?: AgentTurnCallbacks) =>
-  Promise<z.infer<typeof output>>) & {
+  Promise<Omit<z.infer<typeof output>, 'usage' | 'superseded'>>) & {
   subscribeEvents?: (onEvent: (event: ProactiveEvent) => void, signal: AbortSignal) => Promise<void>;
 };
 
@@ -130,9 +128,14 @@ async function streamOutput(response: Response, callbacks: AgentTurnCallbacks = 
         callbacks.onAudio?.({ seq, mime, data });
         break;
       }
-      case 'scene':
-        callbacks.onScene?.(scene.parse(JSON.parse(frame.data)));
+      case 'a2ui': {
+        if (frame.data.length > maxA2uiBytes + 1024) break;
+        let raw: unknown;
+        try { raw = JSON.parse(frame.data); } catch { break; }
+        const batch = a2uiFrame.safeParse(raw);
+        if (batch.success) callbacks.onA2ui?.(batch.data.messages);
         break;
+      }
       case 'done': {
         const { turnId: _id, usage: _usage, superseded: _superseded, ...result } = done.parse(JSON.parse(frame.data));
         return result;
@@ -166,14 +169,16 @@ export async function agentFromEnv(env: NodeJS.ProcessEnv): Promise<Agent | unde
     const response = await fetch(endpoint, { method: 'POST', signal, redirect: 'error',
       headers: { ...headers, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
       body: JSON.stringify({ version: 1, ...turn, sessionId: sessionId ?? turn.sessionId, state: includeState ? turn.state : {},
-        ...(interrupt && { interrupt }), ...(includeContext && { originSurfaceId, inputMode }),
-        ...(includeReplyModes && { replyModes }) }) });
+        originSurfaceId, ...(interrupt && { interrupt }), ...((includeContext || turn.a2uiAction) && { inputMode }),
+        ...((includeReplyModes || turn.a2uiAction) && { replyModes }) }) });
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       throw new Error('Agent service unavailable');
     }
     if (isEventStream(response)) return streamOutput(response, callbacks);
-    return output.parse(JSON.parse(new TextDecoder().decode(await readBytes(response, 32_768))));
+    const { usage: _usage, superseded: _superseded, ...result } = output.parse(
+      JSON.parse(new TextDecoder().decode(await readBytes(response, maxA2uiBytes + 32_768))));
+    return result;
   };
   if (env.HOMEVIEW_AGENT_EVENTS !== '0') {
     const eventsEndpoint = new URL(base);

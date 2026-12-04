@@ -9,11 +9,12 @@
   "scripts": {
     "build": "vite build && node scripts/build.mjs",
     "start": "node dist/runtime.cjs",
-    "check": "vue-tsc --noEmit",
+    "check": "tsc -b tsconfig.a2ui-kit.json && vue-tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:browser": "playwright test"
   },
   "dependencies": {
+    "@a2ui/web_core": "0.17.0",
     "saxes": "6.0.0",
     "vue": "3.5.46",
     "ws": "8.21.0",

@@ -1,14 +1,18 @@
 # HomeView
 
 HomeView is the Surface Runtime and Vue kiosk for Personal Agent. It owns local
-state, Live XML scenes, saved revisions, device commands and audio playback. The
+state, pinned Live XML scenes, device commands and audio playback. Personal Agent
+turns can open interactive A2UI v1.0 overlays in the kiosk. The
 local quickstart uses fixtures by default. See the [system architecture](https://github.com/wbw1537/personal-agent/blob/codex/homeview-agent/ARCHITECTURE.md)
 for Agent, Voice Gateway and wake-service dependencies and
 [NodeDeck operations](https://github.com/wbw1537/My_Server/blob/main/OPERATIONS.md#nodedeck) for the installed feature set.
 
 ## Run locally
 
-Use Node.js 22.12 or newer.
+Use Node.js 22.12 or newer. Place the Personal Agent checkout with the shared
+`packages/a2ui-kit` source at `../homeview-agent`. The build bundles the
+renderer and styles into `dist/public`. The release runs from `dist` without
+the sibling checkout.
 
 ```sh
 npm ci
