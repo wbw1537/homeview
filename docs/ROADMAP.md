@@ -1,4 +1,9 @@
-# Phase status
+# Original HomeView rollout phases
+
+This table records the initial rollout. The follow-on [voice and automation rollout](https://github.com/wbw1537/My_Server/blob/main/audit/2026/2026-11-24__homeview-phase3b-phase4/audit.md)
+and [wake and barge-in rollout](https://github.com/wbw1537/My_Server/blob/main/audit/2026/2026-11-24__openrouter-stt-and-bargein/audit.md)
+supersede the early pending entries. See [NodeDeck operations](https://github.com/wbw1537/My_Server/blob/main/OPERATIONS.md#nodedeck)
+for current homelab intent.
 
 | Phase | Status | Scope |
 | --- | --- | --- |
