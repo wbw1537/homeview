@@ -9,7 +9,7 @@ import { serverMessage } from '@homeview/protocol';
 import type { ClientMessage, ServerMessage } from '@homeview/protocol';
 import { createRuntime } from '../apps/server/src/runtime';
 import { loadScenes } from '../apps/server/src/scene-registry';
-import { agentFromEnv, type Agent } from '../apps/server/src/agent';
+import { agentFromEnv, type Agent, type ProactiveEvent } from '../apps/server/src/agent';
 import { cardAction, createCard, deleteCard, updateCard } from './a2ui-fixture';
 
 async function startRuntime(t: TestContext, runtime: ReturnType<typeof createRuntime>) {
@@ -326,7 +326,7 @@ test('streams cumulative per-group A2UI, handles actions, replays, dismisses and
   await reconnected.next('state.snapshot');
 });
 
-test('resumes proactive events after 404 and disconnect and stops on runtime close',
+test('subscribes to surface events, filters legacy channels, and resumes after 404 and disconnect',
   { timeout: 8000 }, async t => {
     const createdAt = Date.now();
     const notice = { id: 'weather', urgency: 'normal', title: 'Weather', text: 'Rain this afternoon.',
@@ -336,7 +336,7 @@ test('resumes proactive events after 404 and disconnect and stops on runtime clo
     let closed!: () => void;
     const eventStreamClosed = new Promise<void>(resolve => { closed = resolve; });
     const agent = await startAgentFixture(t, (req, res) => {
-      assert.equal(req.url, '/v1/events/stream');
+      assert.equal(req.url, '/v1/events/stream?channel=surface');
       assert.equal(req.method, 'GET');
       assert.equal(req.headers.accept, 'text/event-stream');
       switch (++connections) {
@@ -347,14 +347,15 @@ test('resumes proactive events after 404 and disconnect and stops on runtime clo
         case 2:
           assert.equal(req.headers['last-event-id'], undefined);
           res.writeHead(200, streamHeaders);
-          res.end(frame('proactive', { ...notice, seq: 10, urgency: 'invalid' })
+          res.end(frame('proactive', { ...notice, seq: 9, title: 'Desk only', channels: ['desk'] })
+            + frame('proactive', { ...notice, seq: 10, urgency: 'invalid' })
             + 'id: 11\n' + frame('proactive', { ...notice, seq: 11 }));
           break;
         case 3:
           assert.equal(req.headers['last-event-id'], '11');
           res.once('close', closed);
           res.writeHead(200, streamHeaders);
-          res.write(frame('proactive', { ...notice, seq: 12, id: 'next-weather' }));
+          res.write(frame('proactive', { ...notice, seq: 12, id: 'next-weather', channels: [], audioRef: '/v1/events/12/audio' }));
           break;
         default:
           assert.fail('Unexpected events reconnect');
@@ -374,13 +375,108 @@ test('resumes proactive events after 404 and disconnect and stops on runtime clo
     assert.deepEqual(await target.next('agent.notification'), { type: 'agent.notification', id: 'weather',
       title: notice.title, text: notice.text, createdAt, urgency: notice.urgency, audio: notice.audio });
     await target.next('attention.pill');
-    assert.equal((await target.next('agent.notification')).id, 'next-weather');
+    const nextNotice = await target.next('agent.notification');
+    assert.equal(nextNotice.id, 'next-weather');
+    assert.deepEqual(nextNotice.audio, notice.audio);
     other.send({ type: 'state.resync' });
     await other.next('state.snapshot');
     runtime.close();
     await eventStreamClosed;
     assert.equal(connections, 3);
   });
+
+test('shows the pill while fetching referenced audio, falls back to text, and aborts audio on close',
+  { timeout: 8000 }, async t => {
+    let openStream!: (response: ServerResponse) => void;
+    let requestAudio!: (response: ServerResponse) => void;
+    let requestPending!: (response: ServerResponse) => void;
+    const stream = new Promise<ServerResponse>(resolve => { openStream = resolve; });
+    const audioResponse = new Promise<ServerResponse>(resolve => { requestAudio = resolve; });
+    const pendingRequested = new Promise<ServerResponse>(resolve => { requestPending = resolve; });
+    const audio = { mime: 'audio/wav', data: 'AA==' };
+    const agent = await startAgentFixture(t, (req, res) => {
+      switch (req.url) {
+        case '/v1/events/stream?channel=surface':
+          res.writeHead(200, streamHeaders).flushHeaders();
+          openStream(res);
+          break;
+        case '/v1/events/1/audio':
+          requestAudio(res);
+          break;
+        case '/v1/events/2/audio':
+          res.writeHead(503).end();
+          break;
+        case '/v1/events/3/audio':
+          requestPending(res);
+          break;
+        default:
+          assert.fail('Unexpected Agent request ' + req.url);
+      }
+    });
+    const runtime = createRuntime(await loadScenes('examples/scenes'), { agent, speaker: true });
+    const { connect } = await startRuntime(t, runtime);
+    const surface = await connect('audio-surface');
+    await surface.next('surface.welcome');
+    await surface.next('state.snapshot');
+    const events = await stream;
+    const createdAt = Date.now();
+    function emit(seq: number, text: string) {
+      events.write(frame('proactive', { seq, id: String(seq), text, urgency: 'normal', channels: ['desk', 'surface'],
+        quietDowngraded: false, createdAt, audioRef: `/v1/events/${seq}/audio` }));
+    }
+
+    emit(1, 'Audio available.');
+    assert.equal((await surface.next('attention.pill')).label, 'Audio available.');
+    const response = await audioResponse;
+    assert.deepEqual(surface.inbox, []);
+    response.end(JSON.stringify(audio));
+    assert.deepEqual(await surface.next('agent.notification'), { type: 'agent.notification', id: '1',
+      text: 'Audio available.', urgency: 'normal', createdAt, audio });
+
+    emit(2, 'Audio unavailable.');
+    assert.equal((await surface.next('attention.pill')).label, 'Audio unavailable.');
+    assert.deepEqual(await surface.next('agent.notification'), { type: 'agent.notification', id: '2',
+      text: 'Audio unavailable.', urgency: 'normal', createdAt });
+
+    emit(3, 'Audio pending.');
+    await surface.next('attention.pill');
+    const audioClosed = once(await pendingRequested, 'close');
+    runtime.close();
+    await audioClosed;
+    assert.deepEqual(surface.inbox, []);
+  });
+
+test('skips proactive audio with speaker disabled or no present surface', async t => {
+  for (const speaker of [false, true]) {
+    await t.test(speaker ? 'absent surface' : 'speaker disabled', async t => {
+      let emit!: (event: ProactiveEvent) => void;
+      const agent: Agent = async () => ({ version: 1, text: '' });
+      agent.subscribeEvents = async onEvent => { emit = onEvent; };
+      const fetchProactiveAudio = t.mock.fn(async () => ({ mime: 'audio/wav' as const, data: 'AA==' }));
+      agent.fetchProactiveAudio = fetchProactiveAudio;
+      const runtime = createRuntime(await loadScenes('examples/scenes'), { agent, speaker });
+      const { connect } = await startRuntime(t, runtime);
+      const surface = await connect('silent-surface');
+      await surface.next('surface.welcome');
+      await surface.next('state.snapshot');
+      if (speaker) {
+        surface.send({ type: 'surface.presence', state: 'absent' });
+        await surface.next('surface.presence');
+      }
+      const createdAt = Date.now();
+      emit({ seq: 1, id: 'notice', urgency: 'normal', text: 'Quiet alert.', createdAt,
+        quietDowngraded: false, channels: ['surface'], audioRef: '/v1/events/1/audio' });
+      if (!speaker) {
+        assert.equal((await surface.next('attention.pill')).label, 'Quiet alert.');
+        assert.deepEqual(await surface.next('agent.notification'), { type: 'agent.notification', id: 'notice',
+          text: 'Quiet alert.', urgency: 'normal', createdAt });
+      }
+      surface.send({ type: 'state.resync' });
+      await surface.next('state.snapshot');
+      assert.equal(fetchProactiveAudio.mock.callCount(), 0);
+    });
+  }
+});
 
   test('hands-free wake state and server-initiated voice utterances stream to the active surface', async t => {
     const seen: Record<string, unknown>[] = [];

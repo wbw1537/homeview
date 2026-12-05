@@ -166,14 +166,27 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
     if (deletedActive) clearOverlay(group);
     publishOverlay(group, surfaceId, messages);
   }
-  function deliverProactive(event: ProactiveEvent) {
+  async function deliverProactive(event: ProactiveEvent, closeSignal: AbortSignal) {
+    if (Array.isArray(event.channels) && event.channels.length > 0 && !event.channels.includes('surface')) return;
+    if (closeSignal.aborted) return;
     const group = surfaceForAlert();
     if (!group) return;
-    const { id, urgency, title, text, audio, createdAt } = event;
+    const { id, urgency, title, text, createdAt } = event;
     const label = (title || text).slice(0, 90);
     if (label) broadcast(group, { type: 'attention.pill', label, expiresAt: Date.now() + 15_000 });
+
+    let { audio } = event;
+    if (integrations.speaker && group.presence !== 'absent' && !audio && event.audioRef
+      && integrations.agent?.fetchProactiveAudio) {
+      const signal = AbortSignal.any([closeSignal, AbortSignal.timeout(5000)]);
+      try {
+        const fetched = await integrations.agent.fetchProactiveAudio(event.audioRef, signal);
+        if (!signal.aborted) audio = fetched;
+      } catch { /* Deliver text when audio is unavailable. */ }
+    }
+    if (closeSignal.aborted) return;
     broadcast(group, { type: 'agent.notification', id, urgency, title, text, createdAt,
-      ...(integrations.speaker && group.presence !== 'absent' && { audio }) });
+      ...(audio && integrations.speaker && group.presence !== 'absent' && { audio }) });
   }
   function updateMusic() {
     for (const group of surfaces.values()) {
@@ -469,7 +482,9 @@ export function createRuntime(scenes: Scenes, integrations: Integrations = {}) {
   if (integrations.agent?.subscribeEvents) {
     const controller = new AbortController();
     stop.push(() => controller.abort());
-    void integrations.agent.subscribeEvents(deliverProactive, controller.signal).catch(() => {});
+    void integrations.agent.subscribeEvents(event => {
+      void deliverProactive(event, controller.signal).catch(() => {});
+    }, controller.signal).catch(() => {});
   }
   if (integrations.music) {
     const music = integrations.music;

@@ -31,6 +31,7 @@ const proactive = z.object({
   text: z.string().max(3000).transform(value => value.slice(0, 1500)),
   speechText: z.string().max(500).optional(),
   audio: agentAudio.optional(),
+  audioRef: z.string().min(1).max(256).optional(),
   channels: z.array(z.string().min(1).max(64)).max(8).optional(),
   quietDowngraded: z.boolean(),
   createdAt: timestampMs,
@@ -55,6 +56,7 @@ export type AgentTurn = {
 export type Agent = ((turn: AgentTurn, signal: AbortSignal, callbacks?: AgentTurnCallbacks) =>
   Promise<Omit<z.infer<typeof output>, 'usage' | 'superseded'>>) & {
   subscribeEvents?: (onEvent: (event: ProactiveEvent) => void, signal: AbortSignal) => Promise<void>;
+  fetchProactiveAudio?: (audioRef: string, signal: AbortSignal) => Promise<z.infer<typeof agentAudio> | undefined>;
 };
 
 function isEventStream(response: Response) {
@@ -180,9 +182,25 @@ export async function agentFromEnv(env: NodeJS.ProcessEnv): Promise<Agent | unde
       JSON.parse(new TextDecoder().decode(await readBytes(response, maxA2uiBytes + 32_768))));
     return result;
   };
+  agent.fetchProactiveAudio = async (audioRef, signal) => {
+    try {
+      const endpoint = new URL(audioRef, base);
+      // Reject encoded path separators and double escapes that a proxy might normalize again.
+      if (endpoint.origin !== base.origin || endpoint.username || endpoint.password
+        || !endpoint.pathname.startsWith('/v1/events/') || /%(?:2f|5c|25)/i.test(endpoint.pathname)) return;
+      const response = await fetch(endpoint, { method: 'GET', signal, headers, redirect: 'error' });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return;
+      }
+      const parsed = agentAudio.safeParse(JSON.parse(new TextDecoder().decode(await readBytes(response, maxFrameLength))));
+      return parsed.success ? parsed.data : undefined;
+    } catch { return undefined; }
+  };
   if (env.HOMEVIEW_AGENT_EVENTS !== '0') {
     const eventsEndpoint = new URL(base);
     eventsEndpoint.pathname = base.pathname.replace(/\/$/, '') + '/v1/events/stream';
+    eventsEndpoint.searchParams.set('channel', 'surface');
     agent.subscribeEvents = async (onEvent, signal) => {
       let lastEventId: string | undefined;
       let backoff = 1000;

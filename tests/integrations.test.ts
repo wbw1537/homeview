@@ -127,6 +127,51 @@ test('decodes fragmented SSE frames before done and validates the final Agent ou
   }
 });
 
+test('fetches and validates proactive audio only from the authenticated Agent events path', async t => {
+  const token = 'example-only-internal-agent-token';
+  const audio = { mime: 'audio/mpeg', data: 'AA==' };
+  const requests: { url?: string; method?: string; authorization?: string }[] = [];
+  const mock = await stub((req, res) => {
+    requests.push({ url: req.url, method: req.method, authorization: req.headers.authorization });
+    switch (req.url) {
+      case '/v1/events/notice/audio':
+        res.end(JSON.stringify(audio));
+        break;
+      case '/v1/events/malformed':
+        res.end('{');
+        break;
+      case '/v1/events/invalid':
+        res.end(JSON.stringify({ ...audio, mime: 'audio/ogg' }));
+        break;
+      case '/v1/events/redirect':
+        res.writeHead(302, { Location: '/v1/turn' }).end();
+        break;
+      default:
+        res.writeHead(404).end(JSON.stringify(audio));
+    }
+  });
+  t.after(mock.close);
+  let offOriginRequests = 0;
+  const unrelated = await stub((_req, res) => {
+    offOriginRequests++;
+    res.end(JSON.stringify(audio));
+  });
+  t.after(unrelated.close);
+  const agent = await agentFromEnv({ HOMEVIEW_AGENT_URL: mock.url, HOMEVIEW_AGENT_TOKEN: token });
+  assert(agent?.fetchProactiveAudio);
+  assert.deepEqual(await agent.fetchProactiveAudio('/v1/events/notice/audio', signal()), audio);
+  for (const ref of ['/v1/events/missing', '/v1/events/malformed', '/v1/events/invalid', '/v1/events/redirect']) {
+    assert.equal(await agent.fetchProactiveAudio(ref, signal()), undefined, ref);
+  }
+  for (const ref of [unrelated.url + '/v1/events/notice/audio', '/v1/events-extra/notice/audio',
+    '/v1/events/%2e%2e/turn', '/v1/events/..%2Fturn', '/v1/events/%252e%252e%252fturn', 'http://[']) {
+    assert.equal(await agent.fetchProactiveAudio(ref, signal()), undefined, ref);
+  }
+  assert.deepEqual(requests, ['/v1/events/notice/audio', '/v1/events/missing', '/v1/events/malformed',
+    '/v1/events/invalid', '/v1/events/redirect'].map(url => ({ url, method: 'GET', authorization: 'Bearer ' + token })));
+  assert.equal(offOriginRequests, 0);
+});
+
 test('Navidrome filters reports by account/player and proxies only an expiring observed cover', async t => {
   let age = 0;
   let artCalls = 0;

@@ -73,6 +73,10 @@ pinned XML can still be loaded and rolled back with `artifact.rollback`.
 
 The Agent's proactive event stream routes `attention.pill` and
 `agent.notification` to the connected, present Surface with the most recent
-presence update. The notification includes its urgency and creation time,
-and can carry audio on a speaker-enabled Surface. The browser clears the
-notification after 15 seconds or when the user dismisses it.
+presence update. The attention pill appears immediately. The notification
+includes its urgency and creation time, and uses inline audio when playback
+is enabled. If playback is enabled and an event supplies an `audioRef` without
+inline audio, the runtime waits up to five seconds to fetch the audio from the
+Agent's `/v1/events/` path. If the audio is unavailable, the runtime sends a
+text-only notification. The browser clears the notification after 15 seconds
+or when the user dismisses it.

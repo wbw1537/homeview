@@ -38,11 +38,12 @@ HTTPS Agent requests omit local provider readings by default. Set
 ordinary turns. HomeView always supplies the originating Surface ID and
 requests SSE with JSON as a fallback.
 
-HomeView also connects to `GET /v1/events/stream` when an Agent URL is
-configured. The server reuses the Agent bearer and resumes with
-`Last-Event-ID` after disconnects. Set `HOMEVIEW_AGENT_EVENTS=0` to disable the
-subscription. An Agent that returns 404 for this path remains available for
-interactive turns.
+HomeView also connects to `GET /v1/events/stream?channel=surface` when an Agent
+URL is configured. The server reuses the Agent bearer and resumes with
+`Last-Event-ID` after disconnects. HomeView accepts legacy events with missing
+or empty channels and filters out events whose channels exclude `surface`.
+Set `HOMEVIEW_AGENT_EVENTS=0` to disable the subscription. An Agent that returns
+404 for this path remains available for interactive turns.
 
 Ask the Agent for a card to open an interactive A2UI overlay. For installations
 with previously saved pinned XML, `HOMEVIEW_ARTIFACT_DIR` still points to that
